@@ -466,7 +466,7 @@
                         <div class="d-flex align-items-center">
                             <span class="text-white ms-0">
                                 <i class="fe fe-user"></i>
-                                {{ $course->enrollments->count() ?? 0 }} Enrolled
+                                {{ $course->students->count() ?? 0 }} Enrolled
                             </span>
                             <div>
                                 <span class="fs-6 ms-4 align-text-top">
@@ -926,7 +926,7 @@
                             <div class="d-flex justify-content-between align-items-center mb-3 p-3 rounded-3 bg-light">
                                 <div>
                                     <h6 class="mb-0 text-muted">Students</h6>
-                                    <h5 class="mb-0 fw-bold">{{ $course->enrollments->count() ?? 0 }}</h5>
+                                    <h5 class="mb-0 fw-bold">{{ $course->students->count() ?? 0 }}</h5>
                                 </div>
                                 <div class="text-primary fs-3">
                                     <i class="fe fe-users"></i>
@@ -1053,7 +1053,7 @@
                                                     <i class="bi bi-people"></i>
                                                 </span>
                                                 <span>
-                                                    {{ $otherCourse->enrollments->count() ?? 0 }} Enrolled
+                                                    {{ $otherCourse->students->count() ?? 0 }} Enrolled
                                                 </span>
                                             </li>
                                         </ul>

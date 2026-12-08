@@ -181,8 +181,11 @@ class RealTimeCoursesController extends Controller
         if ($request->filled('month')) {
             $courses->whereMonth('start_date', $request->month);
         }
-        // Revenue + enrollment count
-        $courses->withCount('enrollments')->addSelect([
+        // Revenue + student count (active enrollment only — see the
+        // course-detail page's fix for why: the raw enrollment table isn't
+        // reliably cleaned up when a student is dropped or moved, but the
+        // `students` relation already filters to status = active).
+        $courses->withCount('students')->addSelect([
             'total_revenue' => DB::table('i_c_t_invoice_items')
                 ->join('i_c_t_invoices', 'i_c_t_invoice_items.invoice_id', '=', 'i_c_t_invoices.id')
                 ->join('i_c_t_payments', 'i_c_t_invoices.id', '=', 'i_c_t_payments.invoice_id')
@@ -197,7 +200,7 @@ class RealTimeCoursesController extends Controller
         // Sorting
         match ($request->sort_by) {
             'revenue' => $courses->orderByDesc('total_revenue'),
-            'students' => $courses->orderByDesc('enrollments_count'),
+            'students' => $courses->orderByDesc('students_count'),
             'start_asc' => $courses->orderBy('start_date', 'asc'),
             'start_desc' => $courses->orderByDesc('start_date'),
             'end_asc' => $courses->orderBy('end_date', 'asc'),

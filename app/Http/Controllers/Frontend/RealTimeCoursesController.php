@@ -12,7 +12,7 @@ class RealTimeCoursesController extends Controller
     public function index()
     {
         $courses = ICTCourse::with('teacherAttendances')
-            ->withCount('enrollments')
+            ->withCount('students')
             ->where('instructor_id', Auth::id())
             ->latest()
             ->get()

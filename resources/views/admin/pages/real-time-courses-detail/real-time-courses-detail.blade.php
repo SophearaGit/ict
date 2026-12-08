@@ -2,6 +2,13 @@
 @section('page_title', isset($page_title) ? $page_title : 'Page Title Here')
 @php
     $status = $course->studentReports->first()?->approval_status;
+    // Scope to students who are actually (still) active in this course —
+    // $course->studentReports is unfiltered by course_id alone, so it can
+    // include stale rows left behind for students who were dropped or
+    // moved to a different course (see CourseDetailService for the staff
+    // side of this same fix).
+    $activeStudentIds = $course->students->pluck('id');
+    $courseStudentReports = $course->studentReports->whereIn('student_id', $activeStudentIds)->values();
 
     // "Back to courses" should return the admin to the exact list state
     // they came from (search, status/month/sort filters, schedule
@@ -69,7 +76,7 @@
                         <div class="d-flex align-items-center">
                             <span class="text-white ms-0">
                                 <i class="fe fe-user"></i>
-                                {{ $course->enrollments->count() ?? 0 }} Enrolled
+                                {{ $course->students->count() ?? 0 }} Enrolled
                             </span>
                             <div>
                                 <span class="fs-6 ms-4 align-text-top">
@@ -230,7 +237,7 @@
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                @foreach ($course->studentReports as $i => $report)
+                                                @foreach ($courseStudentReports as $i => $report)
                                                     <tr id="report-row-{{ $report->student_id }}">
                                                         <td class="text-center">{{ $i + 1 }}</td>
                                                         <td class="text-capitalize">{{ $report->student->name }}</td>
@@ -359,7 +366,7 @@
                             <div class="d-flex justify-content-between align-items-center mb-3 p-3 rounded-3 bg-light">
                                 <div>
                                     <h6 class="mb-0 text-muted">Students</h6>
-                                    <h5 class="mb-0 fw-bold">{{ $course->enrollments->count() ?? 0 }}</h5>
+                                    <h5 class="mb-0 fw-bold">{{ $course->students->count() ?? 0 }}</h5>
                                 </div>
                                 <div class="text-primary fs-3">
                                     <i class="fe fe-users"></i>
@@ -482,7 +489,7 @@
                                                     <i class="bi bi-people"></i>
                                                 </span>
                                                 <span>
-                                                    {{ $otherCourse->enrollments->count() ?? 0 }} Enrolled
+                                                    {{ $otherCourse->students->count() ?? 0 }} Enrolled
                                                 </span>
                                             </li>
                                         </ul>
