@@ -13,6 +13,11 @@ class CourseDetailService
         $course->load([
             'students.student_attendances' => fn($q) => $q->where('course_id', $course->id),
             'studentReports.student',
+            // Unfiltered — every enrollment ever made for this course
+            // (active, completed, and dropped), so the course-wide
+            // "Students" total always reflects everyone, not just the
+            // currently-active subset `students` is scoped to.
+            'enrollments',
             'instructor',
             'schedule',
             'category',
