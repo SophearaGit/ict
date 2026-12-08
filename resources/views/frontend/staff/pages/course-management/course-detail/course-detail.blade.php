@@ -789,10 +789,12 @@
           <i class="ti ti-users" style="color:#7c3aed;"></i>
         </div>
         <div class="stat-card__label">Students</div>
-        {{-- Total of every student ever enrolled in this course (active,
-             completed, and dropped) — matches the Student Report tab's
-             count below, instead of only the currently-active subset. --}}
-        <div class="stat-card__value">{{ $course->enrollments->count() }}</div>
+        {{-- Counted from invoices, not the enrollment table — enrollment
+             status doesn't reliably get updated when a student is moved to
+             another course, but the invoice's course_id does (that move
+             flow keeps it in sync), so it's what actually matches what
+             staff see. --}}
+        <div class="stat-card__value">{{ $invoicedStudentIds->count() }}</div>
       </div>
       {{-- Earnings --}}
       <div class="stat-card">
@@ -1287,10 +1289,17 @@
     {{-- ── Student Report ── --}}
     <div class="tab-pane fade" id="pills-student-report" role="tabpanel">
       @php
-      $totalStudents = $course->studentReports->count();
-      $passed = $course->studentReports->where('result', 'pass')->count();
-      $failed = $course->studentReports->where('result', 'fail')->count();
-      $avgScore = $totalStudents > 0 ? round($course->studentReports->avg('total_score')) : 0;
+      // Scope to students who are actually invoiced for this course (see
+      // the stat card above for why invoices rather than enrollment).
+      // $course->studentReports is unfiltered by course_id alone, so it can
+      // include stale rows left behind for students who were moved to a
+      // different course — those shouldn't count as part of this course's
+      // current report.
+      $courseStudentReports = $course->studentReports->whereIn('student_id', $invoicedStudentIds);
+      $totalStudents = $courseStudentReports->count();
+      $passed = $courseStudentReports->where('result', 'pass')->count();
+      $failed = $courseStudentReports->where('result', 'fail')->count();
+      $avgScore = $totalStudents > 0 ? round($courseStudentReports->avg('total_score')) : 0;
       $passRate = $totalStudents > 0 ? round(($passed / $totalStudents) * 100) : null;
       $avatarBg = [
       'bg-light-primary',
@@ -1396,7 +1405,7 @@
                   </tr>
                 </thead>
                 <tbody>
-                  @foreach ($course->studentReports as $i => $report)
+                  @foreach ($courseStudentReports->values() as $i => $report)
                   @php
                   $idx = $i % count($avatarBg);
                   $initials = collect(explode(' ', trim($report->student->name ?? '')))

@@ -6,6 +6,7 @@ use App\Models\ICTSchedule;
 use App\Models\ICTInvoiceItems;
 use App\Models\ICTCourseCategory;
 use App\Models\ICTCourseEnrollments;
+use App\Models\StudentReports;
 use App\Services\Course\CourseDetailService;
 use App\Traites\FileUpload;
 use App\Http\Controllers\Controller;
@@ -369,6 +370,18 @@ class IctCourseController extends Controller
                  | 6. Move the enrollment
                  *------------------------------------------------------------------*/
                 ICTCourseEnrollments::where('course_id', $course_id)
+                    ->where('student_id', $studentId)
+                    ->delete();
+                /*------------------------------------------------------------------
+                 | The student's report (scores, pass/fail) belongs to the
+                 | course they're leaving and has no meaning in the target
+                 | course. Without this, it keeps existing as a stale,
+                 | orphaned row — tied to no enrollment at all — that still
+                 | surfaces in that old course's Student Report tab and
+                 | inflates its totals even though the student isn't part of
+                 | that course in any status anymore.
+                 *------------------------------------------------------------------*/
+                StudentReports::where('course_id', $course_id)
                     ->where('student_id', $studentId)
                     ->delete();
                 if (!ICTCourseEnrollments::where('course_id', $targetCourseId)->where('student_id', $studentId)->exists()) {
