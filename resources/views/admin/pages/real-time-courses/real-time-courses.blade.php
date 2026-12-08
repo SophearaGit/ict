@@ -395,7 +395,7 @@
                   </div>
                   <div class="d-flex justify-content-between border-bottom py-2">
                     <span><i class="fe fe-users me-1 text-muted"></i>Students</span>
-                    <span class="text-dark">{{ $course->enrollments_count }}</span>
+                    <span class="text-dark">{{ $course->students_count }}</span>
                   </div>
                   <div class="d-flex justify-content-between align-items-center border-bottom py-2">
                     <span><i class="fe fe-dollar-sign me-1 text-muted"></i>Revenue</span>
@@ -513,7 +513,7 @@
                 </td>
                 <td>{{ $course->end_date ? $course->end_date->format('M d, Y') : '—' }}
                 </td>
-                <td>{{ $course->enrollments_count }}</td>
+                <td>{{ $course->students_count }}</td>
                 <td class="fw-semibold">${{ number_format($course->total_revenue ?? 0, 2) }}</td>
                 <td><span
                                                     class="badge bg-primary fs-6 px-2 py-1">${{ number_format($course->price, 2) }}</span>
@@ -589,7 +589,7 @@
               </div>
               <div>
                 <div class="label text-muted">Students</div>
-                <div class="fw-semibold">{{ $course->enrollments_count }}</div>
+                <div class="fw-semibold">{{ $course->students_count }}</div>
               </div>
               <div>
                 <div class="label text-muted">Revenue</div>

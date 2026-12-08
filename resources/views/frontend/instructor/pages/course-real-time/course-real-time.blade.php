@@ -138,7 +138,7 @@
                                                 </span>
                                             </td>
                                             <td>
-                                                {{ $course->enrollments_count ?? 0 }}
+                                                {{ $course->students_count ?? 0 }}
                                             </td>
                                         </tr>
                                     @empty
