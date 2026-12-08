@@ -789,7 +789,10 @@
           <i class="ti ti-users" style="color:#7c3aed;"></i>
         </div>
         <div class="stat-card__label">Students</div>
-        <div class="stat-card__value">{{ $course->students->count() }}</div>
+        {{-- Total of every student ever enrolled in this course (active,
+             completed, and dropped) — matches the Student Report tab's
+             count below, instead of only the currently-active subset. --}}
+        <div class="stat-card__value">{{ $course->enrollments->count() }}</div>
       </div>
       {{-- Earnings --}}
       <div class="stat-card">
