@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 // use Illuminate\Foundation\Auth\User;
 use App\Models\User;
-use App\Models\ICTInvoiceItems;
 class ICTCourse extends Model
 {
     /** @use HasFactory<\Database\Factories\ICTCourseFactory> */
@@ -165,25 +164,6 @@ class ICTCourse extends Model
     public function enrollments(): HasMany
     {
         return $this->hasMany(ICTCourseEnrollments::class, 'course_id');
-    }
-    /**
-     * Distinct student IDs actually invoiced for this course.
-     *
-     * The enrollment table (`students()`/`enrollments()`) is supposed to be
-     * the source of truth for who's in a course, but in practice it isn't
-     * reliably kept in sync when a student is moved between courses — the
-     * invoice item's course_id is what staff actually see and trust, and
-     * `IctCourseController@moveStudent` does keep *that* updated. So this
-     * is used wherever the page needs "who's really in this course right
-     * now" to agree with what staff already know from the invoice.
-     */
-    public function invoicedStudentIds(): \Illuminate\Support\Collection
-    {
-        return ICTInvoiceItems::query()
-            ->join('i_c_t_invoices', 'i_c_t_invoices.id', '=', 'i_c_t_invoice_items.invoice_id')
-            ->where('i_c_t_invoice_items.course_id', $this->id)
-            ->distinct()
-            ->pluck('i_c_t_invoices.student_id');
     }
     public function invoiceItems()
     {

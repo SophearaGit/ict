@@ -789,12 +789,14 @@
           <i class="ti ti-users" style="color:#7c3aed;"></i>
         </div>
         <div class="stat-card__label">Students</div>
-        {{-- Counted from invoices, not the enrollment table — enrollment
-             status doesn't reliably get updated when a student is moved to
-             another course, but the invoice's course_id does (that move
-             flow keeps it in sync), so it's what actually matches what
-             staff see. --}}
-        <div class="stat-card__value">{{ $invoicedStudentIds->count() }}</div>
+        {{-- Active enrollment only. Confirmed against the actual roster by
+             staff: students marked completed/dropped in THIS course's own
+             enrollment, or who were properly moved to a different course
+             (which deletes their enrollment row here entirely), should not
+             count. Invoice-based counting was tried and over-counted,
+             because an invoice can still point here even after a student
+             is dropped in place. --}}
+        <div class="stat-card__value">{{ $course->students->count() }}</div>
       </div>
       {{-- Earnings --}}
       <div class="stat-card">
@@ -1289,13 +1291,13 @@
     {{-- ── Student Report ── --}}
     <div class="tab-pane fade" id="pills-student-report" role="tabpanel">
       @php
-      // Scope to students who are actually invoiced for this course (see
-      // the stat card above for why invoices rather than enrollment).
-      // $course->studentReports is unfiltered by course_id alone, so it can
-      // include stale rows left behind for students who were moved to a
-      // different course — those shouldn't count as part of this course's
-      // current report.
-      $courseStudentReports = $course->studentReports->whereIn('student_id', $invoicedStudentIds);
+      // Scope to students who are actually (still) active in this course
+      // (see the stat card above). $course->studentReports is unfiltered
+      // by course_id alone, so it can include stale rows left behind for
+      // students who were dropped or moved to a different course — those
+      // shouldn't count as part of this course's current report.
+      $activeStudentIds = $course->students->pluck('id');
+      $courseStudentReports = $course->studentReports->whereIn('student_id', $activeStudentIds);
       $totalStudents = $courseStudentReports->count();
       $passed = $courseStudentReports->where('result', 'pass')->count();
       $failed = $courseStudentReports->where('result', 'fail')->count();

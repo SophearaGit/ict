@@ -144,16 +144,11 @@ class CourseDetailService
         $this->prepareTeacherAttendance($course, $request);
         $attendanceData = $this->buildAttendanceData($course);
         $enrollmentMap = $this->buildEnrollmentMap($course);
-        // Computed once here (rather than in the blade) so the "Students"
-        // stat card and the Student Report tab both work off the exact
-        // same list and can never disagree with each other again.
-        $invoicedStudentIds = $course->invoicedStudentIds();
         return [
             'page_title' => 'ICT | STAFF | COURSE DETAIL',
             'course' => $course,
             'attendanceData' => $attendanceData,
             'enrollmentMap' => $enrollmentMap,
-            'invoicedStudentIds' => $invoicedStudentIds,
         ];
     }
 }
