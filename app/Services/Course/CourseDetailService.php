@@ -13,11 +13,6 @@ class CourseDetailService
         $course->load([
             'students.student_attendances' => fn($q) => $q->where('course_id', $course->id),
             'studentReports.student',
-            // Unfiltered — every enrollment ever made for this course
-            // (active, completed, and dropped), so the course-wide
-            // "Students" total always reflects everyone, not just the
-            // currently-active subset `students` is scoped to.
-            'enrollments',
             'instructor',
             'schedule',
             'category',
@@ -149,11 +144,16 @@ class CourseDetailService
         $this->prepareTeacherAttendance($course, $request);
         $attendanceData = $this->buildAttendanceData($course);
         $enrollmentMap = $this->buildEnrollmentMap($course);
+        // Computed once here (rather than in the blade) so the "Students"
+        // stat card and the Student Report tab both work off the exact
+        // same list and can never disagree with each other again.
+        $invoicedStudentIds = $course->invoicedStudentIds();
         return [
             'page_title' => 'ICT | STAFF | COURSE DETAIL',
             'course' => $course,
             'attendanceData' => $attendanceData,
             'enrollmentMap' => $enrollmentMap,
+            'invoicedStudentIds' => $invoicedStudentIds,
         ];
     }
 }
