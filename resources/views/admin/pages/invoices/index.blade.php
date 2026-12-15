@@ -134,7 +134,7 @@
                                         </div>
                                     </td>
                                     <td class="text-capitalize">{{ $invoice->student->name ?? '—' }}</td>
-                                    <td class="text-capitalize">{{ $invoice->course->title ?? '—' }}</td>
+                                    <td class="text-capitalize">{{ $invoice->items->pluck('course.title')->filter()->implode(', ') ?: ($invoice->course->title ?? '—') }}</td>
                                     <td>${{ number_format($invoice->total_amount, 2) }}</td>
                                     <td>${{ number_format($invoice->paid_amount, 2) }}</td>
                                     <td>${{ number_format($invoice->remaining_amount, 2) }}</td>
@@ -210,7 +210,7 @@
                                 <i class="fe fe-user me-1 text-muted"></i>{{ $invoice->student->name ?? '—' }}
                             </div>
                             <div class="small text-muted text-capitalize mb-3">
-                                <i class="fe fe-book me-1"></i>{{ $invoice->course->title ?? '—' }}
+                                <i class="fe fe-book me-1"></i>{{ $invoice->items->pluck('course.title')->filter()->implode(', ') ?: ($invoice->course->title ?? '—') }}
                             </div>
                             <div class="invoice-card-totals small mb-3">
                                 <div>

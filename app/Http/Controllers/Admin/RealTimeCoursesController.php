@@ -138,7 +138,12 @@ class RealTimeCoursesController extends Controller
         | enrolled without ever going through checkout (e.g. added
         | directly) simply won't have an entry here.
         */
-        $invoiceMap = ICTInvoice::where('course_id', $course->id)
+        // Matched via invoice line items, not the invoice header's own
+        // course_id — a multi-course invoice only has ONE header course
+        // (the "primary" one picked at checkout), so a student who bought
+        // this course alongside another one in the same invoice would
+        // show "no invoice" here whenever this isn't that header course.
+        $invoiceMap = ICTInvoice::whereHas('items', fn($q) => $q->where('course_id', $course->id))
             ->whereIn('student_id', $students->pluck('id'))
             ->latest()
             ->get()

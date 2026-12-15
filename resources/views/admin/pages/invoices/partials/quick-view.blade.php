@@ -249,10 +249,6 @@
             <div class="value">{{ $invoice->student->name ?? '—' }}</div>
         </div>
         <div class="qv-meta-cell">
-            <div class="label"><i class="fe fe-book me-1"></i>Course</div>
-            <div class="value text-capitalize">{{ $invoice->course->title ?? '—' }}</div>
-        </div>
-        <div class="qv-meta-cell">
             <div class="label"><i class="fe fe-user-check me-1"></i>Staff</div>
             <div class="value">{{ $invoice->staff->name ?? '—' }}</div>
         </div>
@@ -266,6 +262,23 @@
                 <div class="value">{{ \Carbon\Carbon::parse($invoice->paid_at)->format('d M Y') }}</div>
             </div>
         @endif
+    </div>
+
+    {{-- Every course on this invoice, not just the header's single
+         "primary" course (an invoice can bundle several courses — see
+         qv-total-row usage below, same markup as the Summary section). --}}
+    <div class="qv-section" style="border-bottom:1px solid #e5e7eb;">
+        <div class="qv-section-title"><i class="fe fe-book me-1"></i>{{ \Illuminate\Support\Str::plural('Course', $invoice->items->count()) }}</div>
+        @forelse ($invoice->items as $item)
+            <div class="qv-total-row">
+                <span class="lbl text-capitalize">{{ $item->course->title ?? '—' }}</span>
+                <span class="val">${{ number_format($item->price, 2) }}</span>
+            </div>
+        @empty
+            <div class="qv-total-row">
+                <span class="lbl text-capitalize">{{ $invoice->course->title ?? '—' }}</span>
+            </div>
+        @endforelse
     </div>
 
     <div class="qv-section" style="border-bottom:1px solid #e5e7eb;">
