@@ -1719,21 +1719,56 @@
       input.disabled = false;
     });
   });
-  /* ── Duplicate row: copy time in/out + late minutes into the new row.
-         Date and note are deliberately left alone — the new row's date
-         already defaults to today, and the note stays whatever the user
-         has (or hasn't) typed. ── */
+  /* ── Duplicate row: copy time in/out + late minutes into the new row,
+         and predict the new row's date from the course's schedule — the
+         next date on/after the duplicated row's date whose weekday
+         matches one of the course's scheduled class days. Note is left
+         alone, since it's usually specific to that one session. ── */
+  const scheduleStudyDay = @json(optional($course->schedule)->study_day ?? '');
+  const WEEKDAY_ABBR = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  function scheduledWeekdays(studyDay) {
+    if (!studyDay) return [];
+    return studyDay.split('-')
+      .map(function(token) { return token.trim().toLowerCase().slice(0, 3); })
+      .map(function(abbr) { return WEEKDAY_ABBR.indexOf(abbr); })
+      .filter(function(i) { return i !== -1; });
+  }
+  function nextScheduledDate(fromDateStr, studyDay) {
+    const weekdays = scheduledWeekdays(studyDay);
+    if (!weekdays.length || !fromDateStr) return null;
+    const parts = fromDateStr.split('-').map(Number);
+    const y = parts[0], m = parts[1], d = parts[2];
+    if (!y || !m || !d) return null;
+    const next = new Date(y, m - 1, d);
+    for (let i = 0; i < 14; i++) {
+      next.setDate(next.getDate() + 1);
+      if (weekdays.indexOf(next.getDay()) !== -1) {
+        const yyyy = next.getFullYear();
+        const mm = String(next.getMonth() + 1).padStart(2, '0');
+        const dd = String(next.getDate()).padStart(2, '0');
+        return yyyy + '-' + mm + '-' + dd;
+      }
+    }
+    return null;
+  }
   document.querySelectorAll('.btn-duplicate-row').forEach(function(btn) {
     btn.addEventListener('click', function() {
       const sourceRow = this.closest('tr');
       const newRow = document.querySelector('#attendanceTable tbody tr:last-child');
       if (!sourceRow || !newRow || sourceRow === newRow) return;
+      const srcDate = sourceRow.querySelector('input[name*="[date]"]');
       const srcStart = sourceRow.querySelector('input[name*="[start_time]"]');
       const srcEnd = sourceRow.querySelector('input[name*="[end_time]"]');
       const srcLate = sourceRow.querySelector('.late-minutes-input');
+      const dstDate = newRow.querySelector('input[name*="[date]"]');
       const dstStart = newRow.querySelector('input[name*="[start_time]"]');
       const dstEnd = newRow.querySelector('input[name*="[end_time]"]');
       const dstLate = newRow.querySelector('.late-minutes-input');
+      const predictedDate = nextScheduledDate(srcDate?.value, scheduleStudyDay);
+      if (predictedDate && dstDate) {
+        if (dstDate._flatpickr) dstDate._flatpickr.setDate(predictedDate, true);
+        else dstDate.value = predictedDate;
+      }
       if (srcStart?.value && dstStart) {
         if (dstStart._flatpickr) dstStart._flatpickr.setDate(srcStart.value, true);
         else dstStart.value = srcStart.value;

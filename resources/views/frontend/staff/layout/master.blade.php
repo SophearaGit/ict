@@ -868,6 +868,20 @@
         </script>
     @endif
 
+    {{-- Several controllers (teacher attendance save, staff status
+         toggles, student registration) flash with('error', ...) expecting
+         it to show — this block never existed, so every one of those
+         error messages was silently swallowed with nothing on screen. --}}
+    @if (session()->get('error'))
+        <script>
+            iziToast.error({
+                title: '',
+                message: '{{ session()->get('error') }}',
+                position: 'bottomRight'
+            });
+        </script>
+    @endif
+
 </body>
 
 </html>
