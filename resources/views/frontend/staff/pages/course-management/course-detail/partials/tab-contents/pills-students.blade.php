@@ -295,7 +295,7 @@
                         <hr class="my-3 opacity-25">
 
                         {{-- DESTINATION --}}
-                        <label class="form-label fw-semibold" for="targetCourseSelect">
+                        <label class="form-label fw-semibold" for="targetCourseTrigger">
                             <i class="ti ti-map-pin-2 me-1 text-warning"></i> Destination course
                         </label>
 
@@ -306,19 +306,64 @@
                             <span>All available courses are already enrolled by the selected student(s).</span>
                         </div>
 
-                        <select name="target_course_id" id="targetCourseSelect" class="form-select" required>
+                        @php
+                            // Same rich card data the "Select Courses" picker on Student
+                            // Registration uses (title/schedule/teacher/enrollment/date),
+                            // computed here so the Move modal's destination picker can look
+                            // and behave the same way instead of a plain <select> dropdown.
+                            $destCourseMeta = function ($c) {
+                                $schedule = $c->schedule;
+                                $scheduleText = '';
+                                if ($schedule) {
+                                    $days = collect(explode('-', $schedule->study_day))->map(fn($d) => ucfirst($d))->implode(' • ');
+                                    $shift = ucfirst($schedule->shift);
+                                    $start = \Carbon\Carbon::parse($schedule->start_time)->format('g:i');
+                                    $end = \Carbon\Carbon::parse($schedule->end_time)->format('g:i A');
+                                    $scheduleText = "{$days} · {$shift} ({$start}–{$end})";
+                                }
+                                $isOpen = $c->status === 'active';
+                                $dateLabel = $isOpen ? 'Starts' : 'Started';
+                                $dateText = $c->start_date ? "{$dateLabel} " . $c->start_date->format('M j, Y') : '';
+                                $teacherName = $c->instructor->name ?? 'No Teacher Assigned';
+                                $teacherImage = ($c->instructor && $c->instructor->image && $c->instructor->image !== 'no-img.jpg')
+                                    ? asset($c->instructor->image)
+                                    : asset('/default-images/user/both.jpg');
+                                $enrolledCount = $c->students_count ?? 0;
+                                $hasCapacity = (bool) $c->capacity;
+                                $capacityText = $hasCapacity
+                                    ? "{$enrolledCount} / {$c->capacity} enrolled"
+                                    : \Illuminate\Support\Str::plural('student', $enrolledCount) . ' enrolled';
+                                $enrollPercent = $hasCapacity ? (int) min(100, round(($enrolledCount / max(1, $c->capacity)) * 100)) : 0;
+                                $isFull = $hasCapacity && $enrolledCount >= $c->capacity;
+                                return compact('scheduleText', 'dateText', 'teacherName', 'teacherImage', 'capacityText', 'hasCapacity', 'enrollPercent', 'isFull');
+                            };
+                            $destCourses = \App\Models\ICTCourse::with(['schedule', 'instructor'])->withCount('students')->where('id', '!=', $course->id)->where('status', '!=', 'draft')->orderBy('title')->get();
+                        @endphp
+
+                        {{-- Hidden native select — stays the real form field; every
+                             existing handler (enrollment filter, price preview, submit
+                             guard) keeps reading/writing it untouched. The card picker
+                             below is just a nicer way to set its value. --}}
+                        <select name="target_course_id" id="targetCourseSelect" class="form-select d-none">
                             <option value="">— Choose course —</option>
-                            @foreach (\App\Models\ICTCourse::with('schedule')->where('id', '!=', $course->id)->where('status', '!=', 'draft')->orderBy('title')->get() as $c)
-                                <option value="{{ $c->id }}" data-price="{{ $c->price }}">
+                            @foreach ($destCourses as $c)
+                                @php($m = $destCourseMeta($c))
+                                <option value="{{ $c->id }}" data-price="{{ $c->price }}" data-title="{{ $c->title }}"
+                                    data-schedule="{{ $m['scheduleText'] }}" data-date="{{ $m['dateText'] }}"
+                                    data-status="{{ $c->status }}" data-teacher-name="{{ $m['teacherName'] }}"
+                                    data-teacher-image="{{ $m['teacherImage'] }}" data-capacity-text="{{ $m['capacityText'] }}"
+                                    data-has-capacity="{{ $m['hasCapacity'] ? '1' : '0' }}"
+                                    data-enroll-percent="{{ $m['enrollPercent'] }}" data-enroll-full="{{ $m['isFull'] ? '1' : '0' }}">
                                     {{ $c->title }} (${{ number_format($c->price, 2) }})
-                                    @if ($c->schedule)
-                                        — {{ ucfirst(str_replace('-', ' & ', $c->schedule->study_day)) }}
-                                        ({{ \Carbon\Carbon::parse($c->schedule->start_time)->format('g:i') }}–{{ \Carbon\Carbon::parse($c->schedule->end_time)->format('g:i A') }})
-                                        · {{ ucfirst($c->schedule->shift) }}
-                                    @endif
                                 </option>
                             @endforeach
                         </select>
+
+                        {{-- Styled trigger that opens the card picker --}}
+                        <button type="button" class="dest-course-trigger" id="targetCourseTrigger">
+                            <span id="targetCourseTriggerLabel">— Choose course —</span>
+                            <i class="ti ti-chevron-down"></i>
+                        </button>
 
                         {{-- Live price preview --}}
                         <div id="movePricePreview" class="d-none mt-3 p-3 rounded-3"
@@ -343,6 +388,44 @@
                         </button>
                     </div>
                 </form>
+            </div>
+        </div>
+
+        {{-- ══════════════════════════════════════════
+             DESTINATION COURSE PICKER
+             Same card-grid look as the "Select Courses" picker on Student
+             Registration (search box, Open/Closed groups, teacher +
+             schedule + enrollment on each card), but single-pick: clicking
+             a card sets #targetCourseSelect's value and closes
+             immediately, the same way the registration page's single-pick
+             student picker works.
+
+             IMPORTANT: this lives INSIDE #moveCourseModal (a sibling of
+             .modal-dialog, not a page-level sibling of the modal itself),
+             because Bootstrap's modal focus-trap watches document-wide
+             focus events and yanks focus back inside .modal-content
+             whenever it lands on an element the trap doesn't consider
+             "inside" the modal — which is anything outside
+             #moveCourseModal's own DOM subtree. Placed outside, the
+             search input below could never actually receive keyboard
+             focus while Move Students was open. ── --}}
+        <div class="course-modal-backdrop d-none" id="destCourseModalBackdrop">
+            <div class="course-modal" role="dialog" aria-modal="true" aria-labelledby="destCourseModalTitle">
+                <div class="course-modal-header">
+                    <div>
+                        <h5 id="destCourseModalTitle">Select Destination Course</h5>
+                        <p>Choose which course to move the selected student(s) into</p>
+                    </div>
+                    <button type="button" class="course-modal-close" id="destCourseModalClose" aria-label="Close">
+                        <i class="ti ti-x"></i>
+                    </button>
+                </div>
+                <div class="course-modal-search">
+                    <i class="ti ti-search"></i>
+                    <input type="text" id="destCourseModalSearch" placeholder="Search by course, schedule, or date…"
+                        autocomplete="off">
+                </div>
+                <div class="course-modal-body" id="destCourseModalBody"></div>
             </div>
         </div>
     </div>
@@ -393,6 +476,378 @@
 ══════════════════════════════════════════ --}}
 @push('styles')
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <style>
+        /* ══════════════════════════════════════════════════════════
+           Destination course picker — same card-grid look as the
+           "Select Courses" picker on Student Registration (copied
+           class-for-class from that page so both stay visually
+           identical without a shared partial to keep in sync).
+        ══════════════════════════════════════════════════════════ */
+        .dest-course-trigger {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: .5rem;
+            padding: .575rem .9rem;
+            font-size: 1rem;
+            line-height: 1.5;
+            color: #212529;
+            background-color: #fff;
+            border: 1px solid #dee2e6;
+            border-radius: .375rem;
+            cursor: pointer;
+            text-align: left;
+            transition: border-color .15s ease-in-out, box-shadow .15s ease-in-out;
+        }
+        .dest-course-trigger:hover {
+            border-color: #adb5bd;
+        }
+        .dest-course-trigger:focus {
+            outline: none;
+            border-color: #86b7fe;
+            box-shadow: 0 0 0 .25rem rgba(13, 110, 253, .15);
+        }
+        .dest-course-trigger i {
+            color: #6c757d;
+            flex-shrink: 0;
+        }
+        .course-opt-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: .5rem;
+        }
+        .course-opt-title {
+            font-size: .85rem;
+            font-weight: 600;
+            color: #0f172a;
+            line-height: 1.3;
+        }
+        .course-opt-price {
+            font-family: 'DM Mono', monospace;
+            font-size: .76rem;
+            font-weight: 600;
+            color: #0369a1;
+            background: #e0f2fe;
+            padding: .1rem .55rem;
+            border-radius: 999px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .course-opt-meta {
+            font-size: .72rem;
+            color: #64748b;
+            margin-top: .3rem;
+            display: flex;
+            align-items: center;
+            gap: .3rem;
+        }
+        .cm-teacher {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            margin-top: .55rem;
+            padding-top: .55rem;
+            border-top: 1px solid #f1f5f9;
+        }
+        .cm-teacher-avatar {
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            object-fit: cover;
+            flex-shrink: 0;
+            border: 1.5px solid #fff;
+            box-shadow: 0 0 0 1.5px #e2e8f0;
+        }
+        .cm-teacher-name {
+            font-size: .74rem;
+            color: #334155;
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .cm-teacher.is-unassigned .cm-teacher-name {
+            color: #94a3b8;
+            font-weight: 500;
+            font-style: italic;
+        }
+        .cm-meter {
+            margin-top: .5rem;
+        }
+        .cm-meter-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: .5rem;
+            font-size: .71rem;
+            color: #64748b;
+            margin-bottom: .3rem;
+        }
+        .cm-meter-label {
+            display: flex;
+            align-items: center;
+            gap: .3rem;
+        }
+        .cm-meter-count {
+            font-family: 'DM Mono', monospace;
+            font-weight: 600;
+            color: #334155;
+            white-space: nowrap;
+        }
+        .cm-meter-track {
+            height: 6px;
+            border-radius: 999px;
+            background: #eef2f6;
+            overflow: hidden;
+        }
+        .cm-meter-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: #0ea5e9;
+        }
+        .cm-meter-fill.is-full {
+            background: #f59e0b;
+        }
+        .cm-enroll-text {
+            font-size: .72rem;
+            color: #64748b;
+            margin-top: .5rem;
+            display: flex;
+            align-items: center;
+            gap: .3rem;
+        }
+        .course-opt-foot {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: .4rem;
+        }
+        .course-opt-date {
+            font-size: .7rem;
+            color: #94a3b8;
+            display: flex;
+            align-items: center;
+            gap: .3rem;
+        }
+        .course-opt-status {
+            font-size: .62rem;
+            font-weight: 700;
+            letter-spacing: .04em;
+            text-transform: uppercase;
+            padding: .15rem .55rem;
+            border-radius: 999px;
+        }
+        .course-opt-status.is-open {
+            background: #dcfce7;
+            color: #16a34a;
+        }
+        .course-opt-status.is-closed {
+            background: #fee2e2;
+            color: #dc2626;
+        }
+        .course-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, .55);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 2000;
+            padding: 24px;
+        }
+        .course-modal {
+            background: #fff;
+            border-radius: 22px;
+            width: 100%;
+            max-width: 1240px;
+            max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 30px 80px rgba(15, 23, 42, .35);
+            overflow: hidden;
+            font-family: 'DM Sans', sans-serif;
+        }
+        .course-modal-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 1rem;
+            padding: 1.5rem 1.75rem 1.1rem;
+            border-bottom: 1px solid #f1f3f5;
+            flex-shrink: 0;
+        }
+        .course-modal-header h5 {
+            margin: 0 0 .2rem;
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: #0f172a;
+        }
+        .course-modal-header p {
+            margin: 0;
+            font-size: .8rem;
+            color: #94a3b8;
+        }
+        .course-modal-close {
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            border: none;
+            background: #f1f5f9;
+            color: #64748b;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background .15s, color .15s;
+            flex-shrink: 0;
+            font-size: 1rem;
+        }
+        .course-modal-close:hover {
+            background: #e2e8f0;
+            color: #0f172a;
+        }
+        .course-modal-search {
+            display: flex;
+            align-items: center;
+            gap: .6rem;
+            margin: 1.1rem 1.75rem 0;
+            padding: .75rem 1rem;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 12px;
+            background: #f8fafc;
+            flex-shrink: 0;
+        }
+        .course-modal-search:focus-within {
+            border-color: #0ea5e9;
+            background: #fff;
+            box-shadow: 0 0 0 3px rgba(14, 165, 233, .1);
+        }
+        .course-modal-search i {
+            color: #94a3b8;
+        }
+        .course-modal-search input {
+            border: none;
+            background: transparent;
+            outline: none;
+            flex: 1;
+            font-size: .9rem;
+            font-family: 'DM Sans', sans-serif;
+            color: #0f172a;
+        }
+        .course-modal-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1.1rem 1.75rem 1.5rem;
+        }
+        .cm-group-label {
+            font-size: .7rem;
+            font-weight: 700;
+            letter-spacing: .07em;
+            text-transform: uppercase;
+            color: #0ea5e9;
+            margin: 1.4rem 0 .65rem;
+        }
+        .cm-group-label:first-child {
+            margin-top: 0;
+        }
+        .cm-group-label.is-closed {
+            color: #dc2626;
+        }
+        .cm-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+            gap: .75rem;
+        }
+        .cm-empty {
+            text-align: center;
+            padding: 2.5rem 1rem;
+            color: #94a3b8;
+            font-size: .85rem;
+        }
+        .cm-card {
+            position: relative;
+            border: 1.5px solid #e8edf3;
+            border-radius: 16px;
+            padding: 1rem 1.1rem;
+            cursor: pointer;
+            transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+            background: #fff;
+        }
+        .cm-card:hover {
+            border-color: #38bdf8;
+            box-shadow: 0 8px 22px rgba(15, 23, 42, .07);
+            transform: translateY(-1px);
+        }
+        .cm-card.is-selected {
+            border-color: #0ea5e9;
+            background: #f0f9ff;
+            box-shadow: 0 0 0 3px rgba(14, 165, 233, .12);
+        }
+        .cm-card.is-selected:hover {
+            transform: none;
+        }
+        .cm-card.is-closed.is-selected {
+            border-color: #dc2626;
+            background: #fef2f2;
+            box-shadow: 0 0 0 3px rgba(220, 38, 38, .1);
+        }
+        .cm-card .course-opt-row {
+            padding-right: 1.85rem;
+        }
+        .cm-check {
+            position: absolute;
+            right: .9rem;
+            top: 1rem;
+            width: 20px;
+            height: 20px;
+            border-radius: 6px;
+            border: 2px solid #cbd5e1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #fff;
+            color: #fff;
+            font-size: 12px;
+            transition: all .15s;
+            flex-shrink: 0;
+        }
+        .cm-card.is-selected .cm-check {
+            background: #0ea5e9;
+            border-color: #0ea5e9;
+        }
+        .cm-card.is-closed.is-selected .cm-check {
+            background: #dc2626;
+            border-color: #dc2626;
+        }
+        .cm-check i {
+            opacity: 0;
+            transform: scale(.6);
+            transition: all .12s;
+        }
+        .cm-card.is-selected .cm-check i {
+            opacity: 1;
+            transform: scale(1);
+        }
+        body.dest-course-modal-open {
+            overflow: hidden;
+        }
+        @media (max-width: 640px) {
+            .course-modal-backdrop {
+                padding: 0;
+            }
+            .course-modal {
+                max-width: 100%;
+                max-height: 100dvh;
+                height: 100dvh;
+                border-radius: 0;
+            }
+            .cm-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
 @endpush
 @push('scripts')
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
@@ -493,13 +948,14 @@
                 $('#targetCourseSelect').val(null).trigger('change');
 
                 // Show warning and disable submit if no courses are available
+                const triggerEl = document.getElementById('targetCourseTrigger');
                 if (availableCount === 0) {
                     noCoursesEl.classList.remove('d-none');
-                    selectEl.classList.add('d-none');
+                    triggerEl?.classList.add('d-none');
                     submitBtn.disabled = true;
                 } else {
                     noCoursesEl.classList.add('d-none');
-                    selectEl.classList.remove('d-none');
+                    triggerEl?.classList.remove('d-none');
                     submitBtn.disabled = false;
                 }
             }
@@ -519,13 +975,18 @@
             $('#targetCourseSelect').on('change', function() {
                 const preview = document.getElementById('movePricePreview');
                 const diffRow = document.getElementById('movePreviewDiffRow');
+                const triggerLabel = document.getElementById('targetCourseTriggerLabel');
 
                 if (!this.value) {
                     preview.classList.add('d-none');
+                    if (triggerLabel) triggerLabel.textContent = '— Choose course —';
                     return;
                 }
 
                 const chosen = this.options[this.selectedIndex];
+                if (triggerLabel) {
+                    triggerLabel.textContent = chosen?.dataset.title || chosen?.textContent.trim();
+                }
                 const newPrice = parseFloat(chosen?.dataset.price ?? 0);
                 const diff = newPrice - currentCoursePrice;
 
@@ -552,6 +1013,15 @@
             // ── intercept Move form submit → check price difference ──
             document.getElementById('moveForm')?.addEventListener('submit', function(e) {
                 const select = document.getElementById('targetCourseSelect');
+                if (!select.value) {
+                    e.preventDefault();
+                    iziToast.warning({
+                        title: '',
+                        message: 'Please choose a destination course first.',
+                        position: 'bottomRight'
+                    });
+                    return;
+                }
                 const chosen = select.options[select.selectedIndex];
                 const newPrice = parseFloat(chosen?.dataset.price ?? 0);
                 const diff = newPrice - currentCoursePrice;
@@ -714,6 +1184,155 @@
                     });
             });
 
+        })();
+
+        // ══════════════════════════════════════════════════════════
+        // DESTINATION COURSE PICKER
+        // Mirrors the "Select Courses" card-grid picker on Student
+        // Registration: reads data-* attributes straight off
+        // #targetCourseSelect's <option>s (built once per Move-modal
+        // open by filterMoveDropdown() above, which already marks
+        // already-enrolled courses via opt.disabled/style.display),
+        // groups them into Open/Closed, and lets staff click a card to
+        // choose — which just sets the hidden select's value and fires
+        // its existing "change" handler, so price preview and the
+        // submit guard keep working untouched.
+        (function() {
+            function escapeHtml(str) {
+                return $('<div>').text(str == null ? '' : str).html();
+            }
+
+            function buildDestCourseModalBody() {
+                const selectEl = document.getElementById('targetCourseSelect');
+                const currentVal = selectEl.value;
+                const groups = [{
+                    label: 'Open Batches — accepting enrollment',
+                    open: true
+                }, {
+                    label: 'Closed Batches — enroll only if intentional',
+                    open: false
+                }];
+                let html = '';
+
+                groups.forEach(function(group) {
+                    let groupHtml = '';
+                    [...selectEl.options].forEach(function(opt) {
+                        if (!opt.value) return; // skip placeholder
+                        if (opt.disabled || opt.style.display === 'none') return; // filtered out (already enrolled)
+
+                        const isOpenOpt = (opt.dataset.status || '') === 'active';
+                        if (isOpenOpt !== group.open) return;
+
+                        const id = opt.value;
+                        const price = parseFloat(opt.dataset.price) || 0;
+                        const title = opt.dataset.title || opt.textContent.trim();
+                        const schedule = opt.dataset.schedule || '';
+                        const date = opt.dataset.date || '';
+                        const teacherName = opt.dataset.teacherName || '';
+                        const teacherImage = opt.dataset.teacherImage || '';
+                        const capacityText = opt.dataset.capacityText || '';
+                        const hasCapacity = opt.dataset.hasCapacity === '1';
+                        const enrollPercent = Math.max(0, Math.min(100, parseInt(opt.dataset.enrollPercent, 10) || 0));
+                        const isFull = opt.dataset.enrollFull === '1';
+                        const isUnassigned = !teacherName || teacherName === 'No Teacher Assigned';
+                        const searchIndex = (title + ' ' + schedule + ' ' + date + ' ' + teacherName).toLowerCase();
+
+                        const teacherRow = teacherName ?
+                            '<div class="cm-teacher' + (isUnassigned ? ' is-unassigned' : '') + '">' +
+                            '<img src="' + escapeHtml(teacherImage) + '" alt="" class="cm-teacher-avatar">' +
+                            '<span class="cm-teacher-name">' + escapeHtml(teacherName) + '</span>' +
+                            '</div>' : '';
+
+                        const enrollRow = hasCapacity ?
+                            '<div class="cm-meter">' +
+                            '<div class="cm-meter-row">' +
+                            '<span class="cm-meter-label"><i class="ti ti-users"></i> Enrolled</span>' +
+                            '<span class="cm-meter-count">' + escapeHtml(capacityText) + '</span>' +
+                            '</div>' +
+                            '<div class="cm-meter-track"><div class="cm-meter-fill' + (isFull ? ' is-full' : '') +
+                            '" style="width:' + enrollPercent + '%"></div></div>' +
+                            '</div>' :
+                            (capacityText ? '<div class="cm-enroll-text"><i class="ti ti-users"></i> ' + escapeHtml(
+                                capacityText) + '</div>' : '');
+
+                        groupHtml += '<div class="cm-card' + (group.open ? '' : ' is-closed') + (currentVal === id ?
+                                ' is-selected' : '') + '" data-id="' + escapeHtml(id) + '" data-search="' +
+                            escapeHtml(searchIndex) + '">' +
+                            '<span class="cm-check"><i class="ti ti-check"></i></span>' +
+                            '<div class="course-opt-row">' +
+                            '<span class="course-opt-title">' + escapeHtml(title) + '</span>' +
+                            '<span class="course-opt-price">$' + price.toFixed(2) + '</span>' +
+                            '</div>' +
+                            teacherRow +
+                            (schedule ? '<div class="course-opt-meta"><i class="ti ti-clock"></i> ' + escapeHtml(
+                                schedule) + '</div>' : '') +
+                            enrollRow +
+                            '<div class="course-opt-foot">' +
+                            '<span class="course-opt-date">' +
+                            (date ? '<i class="ti ti-calendar-event"></i> ' + escapeHtml(date) : '') +
+                            '</span>' +
+                            '<span class="course-opt-status ' + (group.open ? 'is-open' : 'is-closed') + '">' +
+                            (group.open ? 'Open' : 'Closed') + '</span>' +
+                            '</div>' +
+                            '</div>';
+                    });
+
+                    if (groupHtml) {
+                        html += '<div class="cm-group-label' + (group.open ? '' : ' is-closed') + '">' +
+                            escapeHtml(group.label) + '</div>';
+                        html += '<div class="cm-grid">' + groupHtml + '</div>';
+                    }
+                });
+
+                $('#destCourseModalBody').html(html || '<div class="cm-empty">No available courses to move to.</div>');
+            }
+
+            function openDestCourseModal() {
+                buildDestCourseModalBody();
+                $('#destCourseModalSearch').val('');
+                $('#destCourseModalBackdrop').removeClass('d-none');
+                $('body').addClass('dest-course-modal-open');
+                setTimeout(function() {
+                    $('#destCourseModalSearch').trigger('focus');
+                }, 50);
+            }
+
+            function closeDestCourseModal() {
+                $('#destCourseModalBackdrop').addClass('d-none');
+                $('body').removeClass('dest-course-modal-open');
+            }
+
+            $('#targetCourseTrigger').on('click', openDestCourseModal);
+
+            $('#destCourseModalBody').on('click', '.cm-card', function() {
+                const id = $(this).attr('data-id');
+                $('#targetCourseSelect').val(id).trigger('change');
+                closeDestCourseModal();
+            });
+
+            $('#destCourseModalSearch').on('input', function() {
+                const q = $(this).val().toLowerCase().trim();
+                $('#destCourseModalBody .cm-group-label').each(function() {
+                    const $grid = $(this).next('.cm-grid');
+                    let anyVisible = false;
+                    $grid.find('.cm-card').each(function() {
+                        const match = !q || ($(this).attr('data-search') || '').indexOf(q) !== -1;
+                        $(this).toggle(match);
+                        if (match) anyVisible = true;
+                    });
+                    $(this).toggle(anyVisible);
+                });
+            });
+
+            $('#destCourseModalClose').on('click', closeDestCourseModal);
+            $('#destCourseModalBackdrop').on('click', function(e) {
+                if (e.target === this) closeDestCourseModal();
+            });
+            $(document).on('keydown', function(e) {
+                if (e.key === 'Escape' && !$('#destCourseModalBackdrop').hasClass('d-none')) {
+                    closeDestCourseModal();
+                }
+            });
         })();
     </script>
 @endpush
