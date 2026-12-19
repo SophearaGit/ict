@@ -240,6 +240,25 @@
     background: rgba(var(--bs-primary-rgb), .1);
     color: var(--bs-primary);
   }
+  .btn-delete-row {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: #f3f4f6;
+    color: #9aa1ac;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+    margin-left: 6px;
+  }
+  .btn-delete-row:hover {
+    background: rgba(220, 53, 69, .12);
+    color: #dc3545;
+  }
   @keyframes rowFlash {
     0% {
       background-color: rgba(var(--bs-primary-rgb), .16);
@@ -485,6 +504,7 @@
       padding-bottom: 10px !important;
       display: flex;
       align-items: flex-start;
+      gap: 8px;
     }
     .attendance-sheet-table .cell-date {
       order: 3;
@@ -535,9 +555,22 @@
       font-size: .72rem;
       font-weight: 600;
     }
+    .btn-delete-row {
+      width: auto;
+      padding: 0 10px;
+      gap: 5px;
+    }
+    .btn-delete-row__label {
+      display: inline;
+      font-size: .72rem;
+      font-weight: 600;
+    }
   }
   @media (min-width: 901px) {
     .btn-duplicate-row__label {
+      display: none;
+    }
+    .btn-delete-row__label {
       display: none;
     }
   }
@@ -899,6 +932,10 @@
                 </span>
               </div>
               <div class="d-flex align-items-center gap-2">
+                <a href="{{ route('staff.teacher.attendance.manage', $course->id) }}" class="btn btn-sm btn-outline-secondary" title="Open a dedicated full page for managing this course's teacher attendance">
+                  <i class="ti ti-arrow-up-right"></i>
+                  <span class="d-none d-lg-inline ms-1">Manage Full Page</span>
+                </a>
                 <button type="button" class="btn btn-sm btn-outline-primary" id="toggleFullscreenBtn" title="Toggle full screen">
                   <i class="ti ti-maximize"></i>
                   <span class="d-none d-lg-inline ms-1">Full Screen</span>
@@ -1048,6 +1085,10 @@
                         <button type="button" class="btn-duplicate-row" title="Duplicate this record into the new row below" aria-label="Duplicate this record">
                           <i class="ti ti-copy"></i>
                           <span class="btn-duplicate-row__label">Duplicate</span>
+                        </button>
+                        <button type="button" class="btn-delete-row" data-id="{{ $attendance->id }}" data-url="{{ route('staff.teacher.attendance.destroy', $attendance->id) }}" title="Delete this attendance record" aria-label="Delete this attendance record">
+                          <i class="ti ti-trash"></i>
+                          <span class="btn-delete-row__label">Delete</span>
                         </button>
                       </td>
                     </tr>
@@ -1508,23 +1549,6 @@
 <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
 <script>
-  /* ── Select2 ── */
-  if (typeof $.fn.select2 === 'undefined') {
-    const s2 = document.createElement('script');
-    s2.src = 'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js';
-    s2.onload = () => initSelect2();
-    document.head.appendChild(s2);
-  } else {
-    initSelect2();
-  }
-  function initSelect2() {
-    $('#targetCourseSelect').select2({
-      dropdownParent: $('#moveCourseModal'),
-      placeholder: '— Choose course —',
-      allowClear: true,
-      width: '100%'
-    });
-  }
   /* ── Tab persistence ── */
   document.addEventListener('DOMContentLoaded', function() {
     const tabButtons = document.querySelectorAll('#pills-tab button[data-bs-toggle="pill"]');
@@ -1793,6 +1817,56 @@
       newRow.classList.remove('row-flash');
       void newRow.offsetWidth; // restart animation if clicked twice
       newRow.classList.add('row-flash');
+    });
+  });
+  /* ── Delete row: remove a saved attendance record, with confirmation.
+         Only existing rows (ones with a real database id) get this button —
+         the blank "NEW" row has nothing to delete yet. ── */
+  document.querySelectorAll('.btn-delete-row').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      const url = this.dataset.url;
+      const row = this.closest('tr');
+      if (!url || !row) return;
+      Swal.fire({
+        title: 'Delete this attendance record?',
+        text: "You won't be able to revert this!",
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#d33',
+        cancelButtonColor: '#3085d6',
+        confirmButtonText: 'Yes, delete it!'
+      }).then(function(result) {
+        if (!result.isConfirmed) return;
+        $.ajax({
+          method: 'DELETE',
+          url: url,
+          data: {
+            _token: csrf_token,
+          },
+          success: function(data) {
+            iziToast.success({
+              title: '',
+              message: data.message,
+              position: 'bottomRight'
+            });
+            // Reload rather than just removing the row — the sidebar's
+            // "sessions done / remaining" and course-progress stats are
+            // computed server-side from attendance records, so they'd go
+            // stale otherwise.
+            setTimeout(function() {
+              window.location.reload();
+            }, 800);
+          },
+          error: function(xhr) {
+            const message = xhr.responseJSON?.message || 'Could not delete this attendance record. Please try again.';
+            iziToast.error({
+              title: '',
+              message: message,
+              position: 'bottomRight'
+            });
+          },
+        });
+      });
     });
   });
   /* ── Student's Attendance: full screen toggle ── */

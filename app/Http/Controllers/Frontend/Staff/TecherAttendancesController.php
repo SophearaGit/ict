@@ -3,9 +3,26 @@ namespace App\Http\Controllers\Frontend\Staff;
 use App\Http\Controllers\Controller;
 use App\Models\ICTCourse;
 use App\Models\TeacherAttendances;
+use App\Services\Course\CourseDetailService;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 class TecherAttendancesController extends Controller
 {
+    /**
+     * Full-page, single-screen view for managing one course's teacher
+     * attendance — the same table/data as the "Teacher's Attendance" tab
+     * on the course detail page, just given a whole page instead of a
+     * tab, for staff who want more room to work (filter, duplicate,
+     * delete, save) without the rest of the course detail page around it.
+     */
+    public function manage(Request $request, ICTCourse $course, CourseDetailService $service): View
+    {
+        return view(
+            'frontend.staff.pages.course-management.course-detail.teacher-attendance-manage',
+            $service->getData($course, $request)
+        );
+    }
+
     public function update(Request $request)
     {
         $courseId = $request->course_id;
@@ -81,5 +98,29 @@ class TecherAttendancesController extends Controller
             );
         }
         return back()->with('success', 'Attendance saved successfully!');
+    }
+
+    /**
+     * Delete a single teacher attendance record.
+     *
+     * Validation:
+     *  - The record must exist (handled by implicit route-model binding —
+     *    a bad/old id 404s automatically instead of silently no-op'ing).
+     *  - Its course must still be active. Once a course is completed its
+     *    attendance history is locked, same rule as update() above, so
+     *    staff can't quietly rewrite the record after the fact.
+     */
+    public function destroy(TeacherAttendances $attendance)
+    {
+        $course = $attendance->course;
+        if (!$course || $course->status !== 'active') {
+            return response()->json([
+                'message' => 'This course is already completed — its attendance history can no longer be changed.',
+            ], 409);
+        }
+        $attendance->delete();
+        return response()->json([
+            'message' => 'Attendance record deleted successfully.',
+        ]);
     }
 }

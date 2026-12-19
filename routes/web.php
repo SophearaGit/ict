@@ -242,6 +242,8 @@ Route::middleware(['auth:web', 'verified', 'check_role:staff'])
          * TEACHER ATTENDANCES
          *******************************************************/
         Route::post('/teacher-attendance/update', [TecherAttendancesController::class, 'update'])->name('teacher.attendance.update');
+        Route::delete('/teacher-attendance/{attendance}', [TecherAttendancesController::class, 'destroy'])->name('teacher.attendance.destroy');
+        Route::get('/courses/{course}/teacher-attendance', [TecherAttendancesController::class, 'manage'])->name('teacher.attendance.manage');
         Route::resource('/schedules', IctScheduleController::class);
         /*******************************************************
          * REPORTS
