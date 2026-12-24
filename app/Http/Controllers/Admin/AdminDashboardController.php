@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use App\Models\ICTPayments;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 class AdminDashboardController extends Controller
 {
     public function readNotification($id)
@@ -174,7 +175,18 @@ class AdminDashboardController extends Controller
                     'status' => $course->status,
                     'enrollments_count' => $course->enrollments_count,
                     'price' => $course->price,
-                    'total_revenue' => $course->payments()->sum('amount'),
+                    // Prorated by each invoice line item's share of its invoice
+                    // total, matching RealTimeCoursesController@realtimeIndex — a
+                    // plain $course->payments()->sum('amount') only counts invoices
+                    // where this course is the invoice's single primary course_id,
+                    // so it misses (or overcounts) courses that share an invoice
+                    // with other courses.
+                    'total_revenue' => DB::table('i_c_t_invoice_items')
+                        ->join('i_c_t_invoices', 'i_c_t_invoice_items.invoice_id', '=', 'i_c_t_invoices.id')
+                        ->join('i_c_t_payments', 'i_c_t_invoices.id', '=', 'i_c_t_payments.invoice_id')
+                        ->where('i_c_t_invoice_items.course_id', $course->id)
+                        ->selectRaw('COALESCE(SUM(i_c_t_payments.amount * (i_c_t_invoice_items.total / NULLIF(i_c_t_invoices.total_amount, 0))), 0) as total')
+                        ->value('total'),
                     'schedule_days' => $course->schedule?->short_days,
                     'schedule_shift' => $course->schedule?->shift_label,
                     'schedule_time' => $course->schedule?->formatted_time,
