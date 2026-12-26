@@ -192,7 +192,9 @@ class IctCourseController extends Controller
         $course->title = $request->title;
         $course->khmer_title = $request->khmer_name;
         $course->price = $request->price;
-        $course->price_per_session = $request->price_per_session;
+        if ($request->filled('price_per_session')) {
+            $course->price_per_session = $request->price_per_session;
+        }
         $course->slug = Str::slug($request->title);
         $course->thumbnail = $this->resolveNewThumbnail($request);
         $course->status = $request->status;
@@ -204,7 +206,9 @@ class IctCourseController extends Controller
         $course->start_date = $request->start_date;
         $course->end_date = $request->end_date;
         $course->duration = $request->duration;
-        $course->capacity = $request->capacity;
+        if ($request->filled('capacity')) {
+            $course->capacity = $request->capacity;
+        }
         $course->telegram_group_link = $request->telegram_group_link;
         $course->save();
         return redirect()->route('staff.courses.index')->with('success', 'Course created successfully.');
@@ -251,7 +255,9 @@ class IctCourseController extends Controller
         $course->title = $request->title;
         $course->khmer_title = $request->khmer_title;
         $course->price = $request->price;
-        $course->price_per_session = $request->price_per_session;
+        if ($request->filled('price_per_session')) {
+            $course->price_per_session = $request->price_per_session;
+        }
         $course->slug = Str::slug($request->title);
         $course->status = $request->status;
         $course->featured = $request->boolean('featured');
@@ -262,7 +268,9 @@ class IctCourseController extends Controller
         $course->start_date = $request->start_date;
         $course->end_date = $request->end_date;
         $course->duration = $request->duration;
-        $course->capacity = $request->capacity;
+        if ($request->filled('capacity')) {
+            $course->capacity = $request->capacity;
+        }
         $course->telegram_group_link = $request->telegram_group_link;
         $course->save();
         return redirect($request->redirect ?? route('staff.courses.index'))
