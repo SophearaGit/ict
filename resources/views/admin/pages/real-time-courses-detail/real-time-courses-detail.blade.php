@@ -587,6 +587,10 @@
                 fetchAndRender();
             };
 
+            const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+
             function loadSessionLog() {
                 if (loaded) return;
                 loaded = true;
@@ -637,7 +641,7 @@
                     return;
                 }
                 let options = students.map(s =>
-                    `<option value="${s.id}" ${String(s.id) === String(selectedStudentId) ? 'selected' : ''}>${s.name}</option>`
+                    `<option value="${s.id}" ${String(s.id) === String(selectedStudentId) ? 'selected' : ''}>${esc(s.name)}</option>`
                 ).join('');
                 $('#sessionLogStudentFilter').html(`<option value="">All students</option>${options}`);
                 $('#sessionLogFilterClear').toggle(!!selectedStudentId);
@@ -748,7 +752,7 @@
                             status === 'absent' ? '#dc3545' :
                             status === 'permission' ? '#ffc107' :
                             '#dee2e6';
-                        return `<span title="${student.name}: ${status ?? 'unmarked'}" style="
+                        return `<span title="${esc(student.name)}: ${status ?? 'unmarked'}" style="
                     display:inline-block; width:10px; height:10px;
                     border-radius:50%; background:${color}; margin:1px;"></span>`;
                     }).join('');
@@ -766,9 +770,9 @@
                         <td>
                             <div class="d-flex align-items-center gap-2">
                                 <div class="avatar" style="width:28px;height:28px;font-size:10px;flex-shrink:0;">
-                                    ${initials}
+                                    ${esc(initials)}
                                 </div>
-                                <span class="text-capitalize small">${student.name}</span>
+                                <span class="text-capitalize small">${esc(student.name)}</span>
                             </div>
                         </td>
                         <td class="text-center">
@@ -776,7 +780,7 @@
                                 ${status ? status.charAt(0).toUpperCase() + status.slice(1) : '—'}
                             </span>
                         </td>
-                        <td class="text-muted small">${note || '—'}</td>
+                        <td class="text-muted small">${esc(note) || '—'}</td>
                     </tr>`;
                     }).join('');
                     // ✅ Restore open state after re-render
@@ -865,7 +869,7 @@
                             ${status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unmarked'}
                         </span>
                     </td>
-                    <td class="text-muted small">${note || '—'}</td>
+                    <td class="text-muted small">${esc(note) || '—'}</td>
                 </tr>`;
                 }).join('');
                 let totalSessions = sessions.length;
@@ -874,9 +878,9 @@
                 let initials = studentName.substring(0, 2).toUpperCase();
                 let html = `
             <div class="d-flex align-items-center gap-2 mb-3">
-                <div class="avatar" style="width:32px;height:32px;font-size:11px;flex-shrink:0;">${initials}</div>
+                <div class="avatar" style="width:32px;height:32px;font-size:11px;flex-shrink:0;">${esc(initials)}</div>
                 <div>
-                    <div class="fw-semibold text-capitalize">${studentName}</div>
+                    <div class="fw-semibold text-capitalize">${esc(studentName)}</div>
                     <div class="small ${rateColor}">${rate}% attendance</div>
                 </div>
             </div>

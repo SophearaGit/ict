@@ -1,30 +1,10 @@
 @extends('frontend.layouts.master')
 @section('page_title', isset($page_title) ? $page_title : 'Page Title Here')
 @php
-    $status = $course->studentReports->first()?->approval_status;
+    $status = $course->studentReports->whereIn('approval_status', ['pending', 'approved'])->first()?->approval_status
+        ?? $course->studentReports->first()?->approval_status;
 @endphp
 @push('styles')
-    <style>
-        @keyframes savingPulse {
-            0% {
-                opacity: 1;
-            }
-
-            50% {
-                opacity: 0.45;
-            }
-
-            100% {
-                opacity: 1;
-            }
-        }
-
-        .badge.saving {
-            animation: savingPulse 0.8s ease-in-out infinite;
-            cursor: wait;
-            pointer-events: none;
-        }
-    </style>
     @include('frontend.instructor.pages.course-real-time.styling.style')
     <script>
         $(document).on('change', '.score-input', function() {
@@ -55,375 +35,6 @@
                     badge.addClass(res.result === 'pass' ? 'bg-success' : 'bg-danger');
                 },
             });
-        });
-        document.addEventListener('DOMContentLoaded', function() {
-            let saveTimeout = null;
-            let originalTableHTML = '';
-            /* =========================
-               CONFIRM DIALOG
-            ========================= */
-            function showConfirm(title, message, confirmLabel, type, onConfirm) {
-                $('#confirmOverlay').remove();
-                let borderColor = type === 'danger' ? 'var(--bs-danger)' : '#198754';
-                let btnClass = type === 'danger' ? 'btn-danger' : 'btn-success';
-                let html = `
-                    <div id="confirmOverlay" style="
-                        position: absolute; inset: 0; z-index: 1050;
-                        background: rgba(0,0,0,0.35);
-                        display: flex; align-items: center; justify-content: center;
-                        border-radius: inherit;">
-                        <div style="
-                            background: #fff; border-radius: 12px;
-                            border: 1px solid ${borderColor};
-                            padding: 1.25rem 1.5rem; max-width: 380px; width: 90%;
-                            box-shadow: 0 4px 24px rgba(0,0,0,0.12);">
-                            <p class="fw-semibold mb-1">${title}</p>
-                            <p class="text-muted small mb-3">${message}</p>
-                            <div class="d-flex gap-2 justify-content-end">
-                                <button class="btn btn-sm btn-secondary" id="confirmNo">Cancel</button>
-                                <button class="btn btn-sm ${btnClass}" id="confirmYes">${confirmLabel}</button>
-                            </div>
-                        </div>
-                    </div>`;
-                let $anchor = $('.attendance-box').closest('.card');
-                $anchor.css('position', 'relative').append(html);
-                $('#confirmNo').on('click', function() {
-                    $('#confirmOverlay').remove();
-                });
-                $('#confirmYes').on('click', function() {
-                    $('#confirmOverlay').remove();
-                    onConfirm();
-                });
-            }
-            /* =========================
-               RESET UI
-            ========================= */
-            function resetAttendanceUI() {
-                $('#attendanceTable .student-row').each(function() {
-                    let row = $(this);
-                    row.find('.status-toggle span')
-                        .removeClass('bg-success bg-danger bg-warning active')
-                        .addClass('bg-light text-dark');
-                    row.find('.status-toggle').attr('data-status', '');
-                    row.find('input').val('');
-                });
-                updateSummary();
-            }
-            /* =========================
-               LOADING (SKELETON)
-            ========================= */
-            function showLoading() {
-                if (!originalTableHTML) {
-                    originalTableHTML = $('#attendanceTable').html();
-                }
-                let rows = '';
-                for (let i = 0; i < 5; i++) {
-                    rows += `
-                        <tr class="loading-row">
-                            <td><div class="skeleton"></div></td>
-                            <td><div class="skeleton"></div></td>
-                            <td><div class="skeleton"></div></td>
-                            <td><div class="skeleton"></div></td>
-                        </tr>`;
-                }
-                $('#attendanceTable').html(rows);
-            }
-
-            function restoreTable() {
-                $('#attendanceTable').html(originalTableHTML);
-            }
-            /* =========================
-               LOAD ATTENDANCE
-            ========================= */
-            function loadAttendance() {
-                let date = $('#attendance-date').val();
-                showLoading();
-                $.ajax({
-                    url: "{{ route('instructor.student-attendance.get') }}",
-                    type: 'GET',
-                    cache: false, // same date can be reloaded (Today/Reset) — never serve stale attendance
-                    data: {
-                        course_id: "{{ $course->id }}",
-                        date: date,
-                    },
-                    success: function(res) {
-                        restoreTable();
-                        resetAttendanceUI();
-                        if (!res.success) return;
-                        let data = res.data;
-                        $('#attendanceTable .student-row').each(function() {
-                            let studentId = $(this).data('student-id');
-                            if (!data[studentId]) return;
-                            let status = data[studentId].status;
-                            let note = data[studentId].note;
-                            let row = $(this);
-                            let btn;
-                            if (status === 'present')
-                                btn = row.find('.status-toggle span:nth-child(1)');
-                            else if (status === 'absent')
-                                btn = row.find('.status-toggle span:nth-child(2)');
-                            else if (status === 'permission')
-                                btn = row.find('.status-toggle span:nth-child(3)');
-                            else
-                                return;
-                            setStatus(btn[0], status, false);
-                            row.find('input').val(note);
-                        });
-                        updateSummary();
-                    },
-                    error: function(err) {
-                        console.error(err);
-                    },
-                });
-            }
-            // 🔒 Lock attendance while pending approval, and keep it locked
-            // once approved — only a rejection (back to draft) reopens it
-            @if (in_array($status, ['pending', 'approved']))
-                document.querySelectorAll('#attendanceTable .status-toggle span').forEach(btn => {
-                    btn.style.pointerEvents = 'none';
-                    btn.style.opacity = '0.6';
-                });
-                document.querySelectorAll('#attendanceTable input').forEach(input => {
-                    input.setAttribute('disabled', true);
-                    input.setAttribute('placeholder', 'Locked');
-                });
-                $(document).off('click', '#attendanceTable tr');
-                document.querySelector('[onclick="markAllPresent()"]')?.setAttribute('disabled', true);
-                document.querySelector('[onclick="resetAttendance()"]')?.setAttribute('disabled', true);
-                $('#attendanceTable').off('keyup', 'input');
-            @endif
-            /* =========================
-            AUTO SAVE (silent — no toast)
-            ========================= */
-            function autoSaveAttendance() {
-                let attendances = [];
-                $('#attendanceTable .student-row').each(function() {
-                    let studentId = $(this).data('student-id');
-                    let status = $(this).find('.status-toggle').attr('data-status') || '';
-                    let note = $(this).find('input').val();
-                    attendances.push({
-                        student_id: studentId,
-                        status: status,
-                        note: note
-                    });
-                });
-                $.ajax({
-                    url: "{{ route('instructor.student-attendance.store') }}",
-                    type: 'POST',
-                    data: {
-                        course_id: "{{ $course->id }}",
-                        date: $('#attendance-date').val(),
-                        attendances: attendances,
-                        _token: "{{ csrf_token() }}",
-                    },
-                    success: function(res) {
-                        // ✅ Clear ALL pulsing badges at once
-                        $('#attendanceTable .badge.saving').removeClass('saving');
-                        let reports = res.reports;
-                        Object.keys(reports).forEach(studentId => {
-                            let row = $(`#report-row-${studentId}`);
-                            if (!row.length) return;
-                            let report = reports[studentId];
-                            row.find('.present').text(report.present);
-                            row.find('.absent').text(report.absent);
-                            row.find('.total-score').text(report.total_score);
-                            let badge = row.find('.badge');
-                            badge.text(report.result);
-                            badge.removeClass('bg-success bg-danger');
-                            badge.addClass(report.result === 'pass' ? 'bg-success' :
-                                'bg-danger');
-                        });
-                        // ✅ Silently refresh session log if it's open
-                        if (typeof window.reloadSessionLog === 'function') {
-                            window.reloadSessionLog();
-                        }
-                    },
-                    error: function() {
-                        // ✅ Same here — clear all on failure too
-                        $('#attendanceTable .badge.saving').removeClass('saving');
-                    },
-                });
-            }
-
-            function triggerAutoSave() {
-                clearTimeout(saveTimeout);
-                saveTimeout = setTimeout(() => {
-                    autoSaveAttendance();
-                }, 500);
-            }
-            /* =========================
-            STATUS
-            ========================= */
-            window.setStatus = function(el, status, shouldSave = true) {
-                let parent = el.parentElement;
-                if (parent.dataset.status === status) return;
-                parent.dataset.status = status;
-                let badges = parent.querySelectorAll('span');
-                badges.forEach(b => {
-                    b.classList.remove('bg-success', 'bg-danger', 'bg-warning', 'active', 'saving');
-                    b.classList.add('bg-light', 'text-dark');
-                });
-                el.classList.remove('bg-light', 'text-dark');
-                el.classList.add(
-                    status === 'present' ? 'bg-success' :
-                    status === 'absent' ? 'bg-danger' : 'bg-warning' // 'permission'
-                );
-                el.classList.add('active');
-                // ✅ Mark this badge as saving
-                if (shouldSave) el.classList.add('saving');
-                updateSummary();
-                if (shouldSave) triggerAutoSave();
-            };
-            /* =========================
-               SUMMARY
-            ========================= */
-            function updateSummary() {
-                let present = 0;
-                let absent = 0;
-                let permission = 0;
-                let unmarked = 0;
-                document.querySelectorAll('#attendanceTable .status-toggle').forEach(group => {
-                    let status = group.dataset.status;
-                    if (!status) {
-                        unmarked++;
-                        return;
-                    }
-                    if (status === 'present') present++;
-                    if (status === 'absent') absent++;
-                    if (status === 'permission') permission++;
-                });
-                $('#presentCount').text(present);
-                $('#absentCount').text(absent);
-                $('#permissionCount').text(permission);
-                $('#unmarkedCount').text(unmarked);
-            }
-            /* =========================
-               MARK ALL PRESENT (with confirm)
-            ========================= */
-            window.markAllPresent = function() {
-                showConfirm(
-                    'Mark all students as present?',
-                    `This will overwrite any statuses already set for <strong>${$('#attendance-date').val()}</strong>. Continue?`,
-                    'Yes, mark all present',
-                    'success',
-                    function() {
-                        let changed = false;
-                        document.querySelectorAll('#attendanceTable .status-toggle').forEach(group => {
-                            if (group.dataset.status === 'present') return;
-                            changed = true;
-                            let presentBtn = group.querySelector('span:nth-child(1)');
-                            setStatus(presentBtn, 'present', false);
-                        });
-                        updateSummary();
-                        if (changed) triggerAutoSave();
-                    }
-                );
-            };
-            /* =========================
-               RESET ATTENDANCE (with confirm)
-            ========================= */
-            window.resetAttendance = function() {
-                let date = $('#attendance-date').val();
-                showConfirm(
-                    'Reset all attendance for this date?',
-                    `All statuses and notes for <strong>${date}</strong> will be permanently cleared.`,
-                    'Yes, reset',
-                    'danger',
-                    function() {
-                        $.ajax({
-                            url: "{{ route('instructor.student-attendance.reset') }}",
-                            type: 'POST',
-                            data: {
-                                course_id: "{{ $course->id }}",
-                                date: date,
-                                _token: "{{ csrf_token() }}",
-                            },
-                            success: function(res) {
-                                resetAttendanceUI();
-                                // ✅ Sync report table rows
-                                let reports = res.reports;
-                                Object.keys(reports).forEach(studentId => {
-                                    let row = $(`#report-row-${studentId}`);
-                                    if (!row.length) return;
-                                    let report = reports[studentId];
-                                    row.find('.present').text(report.present);
-                                    row.find('.absent').text(report.absent);
-                                    row.find('.total-score').text(report.total_score);
-                                    let badge = row.find('.badge');
-                                    badge.text(report.result);
-                                    badge.removeClass('bg-success bg-danger');
-                                    badge.addClass(report.result === 'pass' ?
-                                        'bg-success' : 'bg-danger');
-                                });
-                                // ✅ Toast only on destructive reset
-                                showSavedIndicator();
-                                // In resetAttendance success callback, after showSavedIndicator():
-                                if (typeof window.reloadSessionLog === 'function') {
-                                    window.reloadSessionLog();
-                                }
-                            },
-                            error: function() {
-                                alert('Something went wrong. Please try again.');
-                            },
-                        });
-                    }
-                );
-            };
-            /* =========================
-               ROW CLICK
-            ========================= */
-            $(document).on('click', '#attendanceTable tr', function(e) {
-                if ($(e.target).closest('.status-toggle').length) return;
-                if (e.target.tagName === 'INPUT') return;
-                let presentBtn = $(this).find('.status-toggle span:nth-child(1)');
-                setStatus(presentBtn[0], 'present');
-            });
-            /* =========================
-               NOTE CHANGE
-            ========================= */
-            $('#attendanceTable').on('keyup', 'input', function() {
-                triggerAutoSave();
-            });
-            /* =========================
-               DATE
-            ========================= */
-            function updateDateLabel() {
-                let input = document.getElementById('attendance-date').value;
-                let selected = new Date(input);
-                let today = new Date();
-                today.setHours(0, 0, 0, 0);
-                selected.setHours(0, 0, 0, 0);
-                let diff = Math.floor((selected - today) / (1000 * 60 * 60 * 24));
-                let label = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : selected.toDateString();
-                document.querySelector('.attendance-box small').innerText =
-                    `${label} — ${selected.toDateString()}`;
-            }
-            window.setDate = function(days) {
-                let date = new Date();
-                date.setDate(date.getDate() + days);
-                let formatted = date.toISOString().split('T')[0];
-                $('#attendance-date').val(formatted).trigger('change');
-            };
-            $('#attendance-date').on('change', function() {
-                updateDateLabel();
-                loadAttendance();
-            });
-            /* =========================
-               SAVE INDICATOR
-            ========================= */
-            function showSavedIndicator() {
-                let el = $('#saveStatus');
-                el.fadeIn(200);
-                setTimeout(() => {
-                    el.fadeOut(500);
-                }, 1000);
-            }
-            /* =========================
-               INIT
-            ========================= */
-            updateSummary();
-            updateDateLabel();
-            loadAttendance();
         });
     </script>
 @endpush
@@ -542,160 +153,7 @@
                             <div class="tab-content" id="tabContent">
                                 @include('frontend.instructor.pages.course-real-time.partials.my-attendance-tab')
                                 @include('frontend.instructor.pages.course-real-time.partials.students-tab')
-                                <div class="tab-pane fade " id="student-attendance" role="tabpanel">
-                                    <div class="attendance-box">
-
-                                        <!-- HEADER -->
-                                        <div class="d-flex justify-content-between align-items-center flex-wrap mb-4">
-                                            <div>
-                                                <h4 class="fw-bold mb-1">📋 Student Attendance</h4>
-                                                @if ($status === 'pending')
-                                                    <div class="alert alert-warning d-flex align-items-center mb-4"
-                                                        role="alert">
-                                                        <i class="fe fe-lock me-2"></i>
-                                                        <div>
-                                                            Attendance and scores are <strong>locked</strong> while approval
-                                                            is pending.
-                                                            Cancel the request to make changes.
-                                                        </div>
-                                                    </div>
-                                                @elseif ($status === 'approved')
-                                                    <div class="alert alert-success d-flex align-items-center mb-4"
-                                                        role="alert">
-                                                        <i class="fe fe-check-circle me-2"></i>
-                                                        <div>
-                                                            Attendance and scores are <strong>locked</strong> — this report
-                                                            has been approved.
-                                                            An admin can reject it to make it editable again.
-                                                        </div>
-                                                    </div>
-                                                @endif
-                                                <small class="text-muted">
-                                                    {{-- dynamic date when select eg.Today — Tue, 14 Apr 2026 --}}
-                                                </small>
-                                            </div>
-                                            <div class="d-flex gap-2">
-                                                <button class="btn btn-light btn-sm" onclick="setDate(0)">Today</button>
-                                                <button class="btn btn-outline-secondary btn-sm"
-                                                    onclick="setDate(1)">Tomorrow</button>
-                                                <input type="date" id="attendance-date"
-                                                    class="form-control form-control-sm w-auto"
-                                                    value="{{ now()->format('Y-m-d') }}">
-                                            </div>
-                                        </div>
-
-                                        <!-- SUMMARY -->
-                                        <div class="row text-center mb-4 g-3">
-                                            {{-- <div class="col">
-                                                    <div class="summary-card">
-                                                        <small>Total</small>
-                                                        <h5 id="totalCount">
-                                                            {{ $students->count() }}
-                    </h5>
-                  </div>
-                </div> --}}
-                                            {{-- <div class="col">
-                                                <div class="summary-card secondary">
-                                                    <small>Unmarked</small>
-                                                    <h5 id="unmarkedCount">0</h5>
-                                                </div>
-                                            </div> --}}
-                                            <div class="col">
-                                                <div class="summary-card success">
-                                                    <small>Present</small>
-                                                    <h5 id="presentCount">0</h5>
-                                                </div>
-                                            </div>
-                                            <div class="col">
-                                                <div class="summary-card danger">
-                                                    <small>Absent</small>
-                                                    <h5 id="absentCount">0</h5>
-                                                </div>
-                                            </div>
-                                            <div class="col">
-                                                <div class="summary-card warning">
-                                                    <small>Permission</small>
-                                                    <h5 id="permissionCount">0</h5>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <!-- SEARCH -->
-                                        {{-- <div class="mb-3">
-                                            <input type="text" id="searchStudent" class="form-control"
-                                                placeholder="🔍 Search student...">
-                                        </div> --}}
-
-                                        <!-- TABLE -->
-                                        <div class="table-responsive">
-                                            <table class="table align-middle">
-                                                <thead class="table-light">
-                                                    <tr>
-                                                        <th>#</th>
-                                                        <th>Student</th>
-                                                        <th>Status</th>
-                                                        <th style="width: 200px;">Note</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody id="attendanceTable">
-                                                    @foreach ($students as $index => $student)
-                                                        <tr class="student-row" data-student-id="{{ $student->id }}"
-                                                            data-name="{{ strtolower($student->name) }}">
-                                                            <td>{{ $index + 1 }}</td>
-
-                                                            <!-- Student -->
-                                                            <td>
-                                                                <div class="d-flex align-items-center gap-2">
-                                                                    <div class="avatar">
-                                                                        {{ strtoupper(substr($student->name, 0, 2)) }}
-                                                                    </div>
-                                                                    <span>{{ $student->name }}</span>
-                                                                </div>
-                                                            </td>
-
-                                                            <!-- Status -->
-                                                            <td>
-                                                                <div class="status-toggle" data-status="">
-                                                                    <span class="badge bg-light text-dark"
-                                                                        onclick="event.stopPropagation(); setStatus(this, 'present')">
-                                                                        Present
-                                                                    </span>
-                                                                    <span class="badge bg-light text-dark"
-                                                                        onclick="event.stopPropagation(); setStatus(this, 'absent')">
-                                                                        Absent
-                                                                    </span>
-                                                                    <span class="badge bg-light text-dark"
-                                                                        onclick="event.stopPropagation(); setStatus(this, 'permission')">
-                                                                        Permission
-                                                                    </span>
-                                                                </div>
-                                                            </td>
-
-                                                            <!-- Note -->
-                                                            <td>
-                                                                <input type="text" class="form-control form-control-sm"
-                                                                    placeholder="Optional...">
-                                                            </td>
-                                                        </tr>
-                                                    @endforeach
-                                                </tbody>
-                                            </table>
-                                        </div>
-
-                                        <!-- ACTION -->
-                                        <div class="text-end mt-3 d-flex gap-2 justify-content-end">
-                                            @if (!in_array($status, ['pending', 'approved']))
-                                                <button class="btn btn-outline-danger btn-sm" onclick="resetAttendance()">
-                                                    <i class="fe fe-refresh-cw me-1"></i> Reset Attendance
-                                                </button>
-                                                <button class="btn btn-outline-secondary btn-sm"
-                                                    onclick="markAllPresent()">
-                                                    Mark All Present
-                                                </button>
-                                            @endif
-                                        </div>
-                                    </div>
-                                </div>
+                                @include('frontend.instructor.pages.course-real-time.partials.student-attendance-tab')
                                 {{-- Session Log Tab --}}
                                 <div class="tab-pane fade" id="session-log" role="tabpanel">
                                     <div class="d-flex justify-content-end mb-3" id="sessionLogFilterBar"
@@ -1297,6 +755,10 @@
                 fetchAndRender();
             };
 
+            const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+
             function loadSessionLog() {
                 if (loaded) return;
                 loaded = true;
@@ -1347,7 +809,7 @@
                     return;
                 }
                 let options = students.map(s =>
-                    `<option value="${s.id}" ${String(s.id) === String(selectedStudentId) ? 'selected' : ''}>${s.name}</option>`
+                    `<option value="${s.id}" ${String(s.id) === String(selectedStudentId) ? 'selected' : ''}>${esc(s.name)}</option>`
                 ).join('');
                 $('#sessionLogStudentFilter').html(`<option value="">All students</option>${options}`);
                 $('#sessionLogFilterClear').toggle(!!selectedStudentId);
@@ -1458,7 +920,7 @@
                             status === 'absent' ? '#dc3545' :
                             status === 'permission' ? '#ffc107' :
                             '#dee2e6';
-                        return `<span title="${student.name}: ${status ?? 'unmarked'}" style="
+                        return `<span title="${esc(student.name)}: ${status ?? 'unmarked'}" style="
                     display:inline-block; width:10px; height:10px;
                     border-radius:50%; background:${color}; margin:1px;"></span>`;
                     }).join('');
@@ -1476,9 +938,9 @@
                         <td>
                             <div class="d-flex align-items-center gap-2">
                                 <div class="avatar" style="width:28px;height:28px;font-size:10px;flex-shrink:0;">
-                                    ${initials}
+                                    ${esc(initials)}
                                 </div>
-                                <span class="text-capitalize small">${student.name}</span>
+                                <span class="text-capitalize small">${esc(student.name)}</span>
                             </div>
                         </td>
                         <td class="text-center">
@@ -1486,7 +948,7 @@
                                 ${status && status !== 'unmarked' ? status.charAt(0).toUpperCase() + status.slice(1) : '—'}
                             </span>
                         </td>
-                        <td class="text-muted small">${note || '—'}</td>
+                        <td class="text-muted small">${esc(note) || '—'}</td>
                     </tr>`;
                     }).join('');
                     // ✅ Restore open state after re-render
@@ -1575,7 +1037,7 @@
                             ${status && status !== 'unmarked' ? status.charAt(0).toUpperCase() + status.slice(1) : 'Unmarked'}
                         </span>
                     </td>
-                    <td class="text-muted small">${note || '—'}</td>
+                    <td class="text-muted small">${esc(note) || '—'}</td>
                 </tr>`;
                 }).join('');
                 let totalSessions = sessions.length;
@@ -1584,9 +1046,9 @@
                 let initials = studentName.substring(0, 2).toUpperCase();
                 let html = `
             <div class="d-flex align-items-center gap-2 mb-3">
-                <div class="avatar" style="width:32px;height:32px;font-size:11px;flex-shrink:0;">${initials}</div>
+                <div class="avatar" style="width:32px;height:32px;font-size:11px;flex-shrink:0;">${esc(initials)}</div>
                 <div>
-                    <div class="fw-semibold text-capitalize">${studentName}</div>
+                    <div class="fw-semibold text-capitalize">${esc(studentName)}</div>
                     <div class="small ${rateColor}">${rate}% attendance</div>
                 </div>
             </div>
