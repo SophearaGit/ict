@@ -1,20 +1,40 @@
 <?php
 namespace App\Http\Controllers\Frontend\Teacher;
 use App\Http\Controllers\Controller;
+use App\Models\ICTCourse;
 use App\Models\StudentAttendances;
 use App\Models\StudentReports;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Auth;
 class StudentAttendanceController extends Controller
 {
+    /**
+     * An instructor may only touch attendance for their own courses.
+     * Admin routes (read-only session log) may view any course.
+     */
+    private function authorizedCourse(Request $request): ICTCourse
+    {
+        $course = ICTCourse::findOrFail($request->course_id);
+
+        abort_unless(
+            $request->routeIs('admin.*') || (int) $course->instructor_id === (int) Auth::id(),
+            403,
+            'This is not your course.'
+        );
+
+        return $course;
+    }
+
     public function getByDate(Request $request)
     {
         $request->validate([
             'course_id' => 'required|exists:i_c_t_courses,id',
-            'date' => 'required|date',
+            'date' => 'required|date_format:Y-m-d',
         ]);
+        $this->authorizedCourse($request);
         $attendances = StudentAttendances::where('course_id', $request->course_id)
             ->whereDate('date', $request->date)
             ->get()
@@ -88,27 +108,38 @@ class StudentAttendanceController extends Controller
      */
     private function isLocked($courseId): bool
     {
-        $status = StudentReports::where('course_id', $courseId)->value('approval_status');
-        return in_array($status, ['pending', 'approved']);
+        return StudentReports::where('course_id', $courseId)
+            ->whereIn('approval_status', ['pending', 'approved'])
+            ->exists();
     }
 
     public function store(Request $request)
     {
         $request->validate([
             'course_id' => 'required|exists:i_c_t_courses,id',
-            'date' => 'required|date',
+            'date' => 'required|date_format:Y-m-d',
             'attendances' => 'required|array',
+            'attendances.*.student_id' => 'required|integer',
             'attendances.*.status' => 'nullable|in:present,absent,permission,unmarked',
+            'attendances.*.note' => 'nullable|string|max:255',
         ]);
+        $course = $this->authorizedCourse($request);
         if ($this->isLocked($request->course_id)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Attendance is locked while the report is pending approval or already approved.',
             ], 403);
         }
+        // Only actively enrolled students can be marked
+        $enrolled = $course->students()->pluck('users.id')->flip();
+
         DB::beginTransaction();
         try {
             foreach ($request->attendances as $attendance) {
+                if (!$enrolled->has($attendance['student_id'])) {
+                    continue;
+                }
+
                 // A student left unclicked sends status: '' — persist that
                 // explicitly as 'unmarked' rather than skipping the row.
                 // Otherwise a save where nobody was clicked yet (e.g. the
@@ -116,7 +147,7 @@ class StudentAttendanceController extends Controller
                 // zero rows, and the Session Log — which only lists dates
                 // that have at least one row — never shows that session
                 // even though attendance was genuinely opened/saved for it.
-                $status = $attendance['status'] ?: 'unmarked';
+                $status = ($attendance['status'] ?? null) ?: 'unmarked';
                 StudentAttendances::updateOrCreate(
                     [
                         'course_id' => $request->course_id,
@@ -138,15 +169,17 @@ class StudentAttendanceController extends Controller
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            report($e);
+            return response()->json(['success' => false, 'message' => 'Something went wrong. Please try again.'], 500);
         }
     }
     public function reset(Request $request)
     {
         $request->validate([
             'course_id' => 'required|exists:i_c_t_courses,id',
-            'date' => 'required|date',
+            'date' => 'required|date_format:Y-m-d',
         ]);
+        $this->authorizedCourse($request);
         if ($this->isLocked($request->course_id)) {
             return response()->json([
                 'success' => false,
@@ -166,7 +199,8 @@ class StudentAttendanceController extends Controller
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            report($e);
+            return response()->json(['success' => false, 'message' => 'Something went wrong. Please try again.'], 500);
         }
     }
     public function sessionLog(Request $request)
@@ -174,6 +208,7 @@ class StudentAttendanceController extends Controller
         $request->validate([
             'course_id' => 'required|exists:i_c_t_courses,id',
         ]);
+        $this->authorizedCourse($request);
         // All distinct dates that have attendance for this course
         $dates = StudentAttendances::where('course_id', $request->course_id)
             ->select('date')
