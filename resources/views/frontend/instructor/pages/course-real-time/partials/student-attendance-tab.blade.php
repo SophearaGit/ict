@@ -10,7 +10,6 @@
                 <div class="sa-sub">
                     <span id="saDateLabel"></span>
                     <span class="sa-save" id="saSave" data-state="idle" role="status" aria-live="polite"></span>
-                    <button type="button" class="sa-link" id="saRetry" hidden>Retry</button>
                 </div>
             </div>
             <div class="sa-datenav">
@@ -85,6 +84,15 @@
             </span>
         </div>
 
+        <div class="sa-confirm" id="saLeave" hidden>
+            <span>You have unsaved changes for <strong id="saLeaveDate"></strong>.</span>
+            <span class="sa-confirm-actions">
+                <button type="button" class="sa-btn" id="saLeaveStay">Stay</button>
+                <button type="button" class="sa-btn sa-danger" id="saLeaveDiscard">Discard</button>
+                <button type="button" class="sa-btn sa-primary" id="saLeaveSave">Save and continue</button>
+            </span>
+        </div>
+
         <div class="sa-error" id="saLoadError" hidden>
             Could not load attendance for this date.
             <button type="button" class="sa-link" id="saReload">Try again</button>
@@ -110,7 +118,14 @@
         <div class="sa-empty" id="saEmpty" hidden>No students match.</div>
 
         @unless ($attLocked)
-            <p class="sa-hint">Changes save automatically. Click a selected status again to clear it.</p>
+            <div class="sa-bar" id="saBar">
+                <span class="sa-bar-text" id="saBarText" role="status" aria-live="polite">No changes to save</span>
+                <span class="sa-confirm-actions">
+                    <button type="button" class="sa-btn" id="saDiscard" disabled>Discard</button>
+                    <button type="button" class="sa-btn sa-primary" id="saSubmit" disabled>Save attendance</button>
+                </span>
+            </div>
+            <p class="sa-hint">Nothing is saved until you click <strong>Save attendance</strong>. Click a selected status again to clear it.</p>
         @endunless
     </div>
 </div>
@@ -201,6 +216,12 @@
         .sa-note { width: 100%; min-width: 0; }
         .sa-note:disabled { background: var(--sa-soft); }
         .sa-list[aria-busy="true"] { opacity: .55; }
+        .sa-bar { position: sticky; bottom: 10px; z-index: 20; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--sa-line); border-radius: 12px; background: var(--sa-bg); box-shadow: 0 8px 24px rgba(17, 20, 45, .12); }
+        .sa-bar.is-dirty { border-color: var(--sa-accent); }
+        .sa-bar-text { font-size: 14px; font-weight: 600; color: var(--sa-muted); }
+        .sa-bar.is-dirty .sa-bar-text { color: var(--sa-text); }
+        .sa-row.is-changed .sa-num { color: var(--sa-accent); font-weight: 800; }
+        .sa-row.is-changed { background: rgba(117, 79, 254, .06); }
         .sa-empty { text-align: center; color: var(--sa-muted); padding: 24px; }
         .sa-hint { margin: 10px 0 0; font-size: 12px; color: var(--sa-muted); }
         /* The tab sits in a narrow column, so rows wrap well before phone width */
@@ -248,11 +269,11 @@
             const rowById = new Map(rows.map(r => [r.dataset.id, r]));
             const dateInput = $('saDate');
 
-            // Every edit is snapshotted together with the date it was made on,
-            // so switching dates can never send it to the wrong day.
-            const pending = new Map(); // date => Map(studentId => record)
-            let saving = null; // promise of the running save loop
-            let timer = null;
+            // Edits stay in "draft" until the teacher clicks Save
+            const draft = new Map(); // studentId => record that differs from what is saved
+            let saved = new Map(); // studentId => {status, note} as stored on the server
+            let busy = false;
+            let leaveTo = null; // date waiting for the unsaved-changes answer
             let currentDate = dateInput.value;
             let loadSeq = 0;
             let ready = false;
@@ -274,7 +295,15 @@
             function setSaveState(state, text) {
                 $('saSave').dataset.state = state;
                 $('saSave').textContent = text;
-                $('saRetry').hidden = state !== 'error';
+            }
+
+            function updateBar() {
+                if (cfg.locked) return;
+                const n = draft.size;
+                $('saBar').classList.toggle('is-dirty', n > 0);
+                $('saBarText').textContent = busy ? 'Saving...' :
+                    n ? `${n} unsaved change${n > 1 ? 's' : ''}` : 'No changes to save';
+                $('saSubmit').disabled = $('saDiscard').disabled = !ready || busy || !n;
             }
 
             /* ---------- rendering ---------- */
@@ -299,6 +328,7 @@
                     if (bar) bar.style.width = rows.length ? (v / rows.length * 100) + '%' : '0';
                 });
                 if ($('saMarkRest')) $('saMarkRest').disabled = !ready || count.unmarked === 0;
+                updateBar();
                 applyFilter();
             }
 
@@ -339,8 +369,7 @@
                 return data;
             }
 
-            // keepalive lets a save finish even if the page is being closed
-            const post = (url, body) => request(url, { method: 'POST', body: JSON.stringify(body), keepalive: true });
+            const post = (url, body) => request(url, { method: 'POST', body: JSON.stringify(body) });
 
             function syncReports(reports) {
                 Object.entries(reports || {}).forEach(([id, r]) => {
@@ -357,45 +386,60 @@
                 if (window.reloadSessionLog) window.reloadSessionLog();
             }
 
-            function queue(row, delay) {
-                if (!pending.has(currentDate)) pending.set(currentDate, new Map());
-                pending.get(currentDate).set(row.dataset.id, {
-                    student_id: Number(row.dataset.id),
-                    status: row.dataset.status || 'unmarked',
-                    note: row.querySelector('.sa-note').value,
-                });
-                setSaveState('saving', 'Saving...');
-                clearTimeout(timer);
-                timer = setTimeout(flush, delay);
+            function show(row, rec) {
+                paint(row, !rec || rec.status === 'unmarked' ? '' : rec.status);
+                row.querySelector('.sa-note').value = (rec && rec.note) || '';
+                row.classList.remove('is-changed');
             }
 
-            // Sends one request at a time, so an older save can never land on top of a newer one
-            function flush() {
-                clearTimeout(timer);
-                if (saving) return saving;
-                if (!pending.size) return Promise.resolve();
-                saving = (async () => {
-                    while (pending.size) {
-                        const [date, records] = pending.entries().next().value;
-                        pending.delete(date);
-                        setSaveState('saving', 'Saving...');
-                        try {
-                            const data = await post(cfg.saveUrl, {
-                                course_id: cfg.courseId,
-                                date,
-                                attendances: Array.from(records.values()),
-                            });
-                            syncReports(data.reports);
-                        } catch (e) {
-                            // keep the edits (newer ones win) so they can be retried
-                            pending.set(date, new Map([...records, ...(pending.get(date) || [])]));
-                            setSaveState('error', 'Not saved: ' + e.message);
-                            return;
-                        }
-                    }
-                    setSaveState('saved', 'All changes saved');
-                })().finally(() => saving = null);
-                return saving;
+            // Remember an edit on screen; nothing is sent to the server yet
+            function stage(row) {
+                const id = row.dataset.id;
+                const status = row.dataset.status || 'unmarked';
+                const note = row.querySelector('.sa-note').value;
+                const was = saved.get(id) || { status: 'unmarked', note: '' };
+                const changed = status !== was.status || note !== (was.note || '');
+                if (changed) draft.set(id, { student_id: Number(id), status, note });
+                else draft.delete(id);
+                row.classList.toggle('is-changed', changed);
+                setSaveState('idle', '');
+                updateBar();
+            }
+
+            function discard() {
+                draft.clear();
+                rows.forEach(r => show(r, saved.get(r.dataset.id)));
+                refresh();
+            }
+
+            async function save() {
+                if (!draft.size) return true;
+                if (busy) return false;
+                busy = true;
+                setEnabled(false);
+                updateBar();
+                let ok = false;
+                try {
+                    const data = await post(cfg.saveUrl, {
+                        course_id: cfg.courseId,
+                        date: currentDate,
+                        attendances: Array.from(draft.values()),
+                    });
+                    draft.forEach((rec, id) => {
+                        saved.set(id, rec);
+                        rowById.get(id).classList.remove('is-changed');
+                    });
+                    draft.clear();
+                    setSaveState('saved', 'Attendance saved');
+                    syncReports(data.reports);
+                    ok = true;
+                } catch (e) {
+                    setSaveState('error', 'Not saved: ' + e.message); // the draft is kept
+                }
+                busy = false;
+                setEnabled(true);
+                refresh();
+                return ok;
             }
 
             async function load() {
@@ -405,28 +449,22 @@
                 list.setAttribute('aria-busy', 'true');
                 $('saLoadError').hidden = true;
                 $('saConfirm').hidden = true;
+                $('saLeave').hidden = true;
+                draft.clear();
+                saved = new Map();
                 $('saDpText').textContent = toUtc(date).toLocaleDateString('en-GB', {
                     timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'
                 });
                 $('saDateLabel').textContent = (date === today() ? 'Today, ' : '') + pretty(date);
-                rows.forEach(r => {
-                    paint(r, '');
-                    r.querySelector('.sa-note').value = '';
-                });
+                rows.forEach(r => show(r, null));
                 refresh();
                 try {
-                    await flush();
                     const res = await request(cfg.getUrl + '?' + new URLSearchParams({
                         course_id: cfg.courseId, date
                     }));
                     if (seq !== loadSeq) return; // a newer date was picked meanwhile
-                    const unsaved = pending.get(date) || new Map();
-                    rows.forEach(r => {
-                        const rec = unsaved.get(r.dataset.id) || (res.data || {})[r.dataset.id];
-                        if (!rec) return;
-                        paint(r, rec.status === 'unmarked' ? '' : rec.status);
-                        r.querySelector('.sa-note').value = rec.note || '';
-                    });
+                    saved = new Map(Object.entries(res.data || {}));
+                    rows.forEach(r => show(r, saved.get(r.dataset.id)));
                     setEnabled(true);
                 } catch (e) {
                     // stay disabled: editing a blank sheet could overwrite real records
@@ -438,11 +476,14 @@
             }
 
             function goTo(date) {
-                if (!date) {
-                    dateInput.value = currentDate;
+                if (!date || busy) return;
+                if (draft.size) {
+                    leaveTo = date;
+                    $('saLeaveDate').textContent = pretty(currentDate);
+                    $('saLeave').hidden = false;
+                    $('saLeave').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
                     return;
                 }
-                flush();
                 currentDate = date;
                 dateInput.value = date;
                 load();
@@ -454,14 +495,11 @@
                 if (!btn || !ready || cfg.locked) return;
                 const row = btn.closest('.sa-row');
                 paint(row, row.dataset.status === btn.dataset.set ? '' : btn.dataset.set);
-                queue(row, 250);
+                stage(row);
                 refresh();
             });
             list.addEventListener('input', e => {
-                if (ready && !cfg.locked && e.target.classList.contains('sa-note')) queue(e.target.closest('.sa-row'), 700);
-            });
-            list.addEventListener('change', e => {
-                if (e.target.classList.contains('sa-note')) flush();
+                if (ready && !cfg.locked && e.target.classList.contains('sa-note')) stage(e.target.closest('.sa-row'));
             });
             list.addEventListener('keydown', e => {
                 if (e.key !== 'Enter' || !e.target.classList.contains('sa-note')) return;
@@ -529,7 +567,6 @@
                 drawCalendar();
                 focusCursor();
                 try {
-                    await flush();
                     const res = await request(cfg.logUrl + '?' + new URLSearchParams({ course_id: cfg.courseId }));
                     recorded = new Set((res.sessions || []).map(s => String(s.date).slice(0, 10)));
                 } catch (e) {
@@ -584,7 +621,17 @@
                 b.addEventListener('click', () => goTo(shift(currentDate, Number(b.dataset.shift)))));
             $('saToday').addEventListener('click', () => goTo(today()));
             $('saReload').addEventListener('click', load);
-            $('saRetry').addEventListener('click', flush);
+            $('saSubmit')?.addEventListener('click', save);
+            $('saDiscard')?.addEventListener('click', discard);
+            $('saLeaveStay').addEventListener('click', () => $('saLeave').hidden = true);
+            $('saLeaveDiscard').addEventListener('click', () => {
+                draft.clear();
+                goTo(leaveTo);
+            });
+            $('saLeaveSave').addEventListener('click', async () => {
+                $('saLeave').hidden = true;
+                if (await save()) goTo(leaveTo);
+            });
             $('saSearch').addEventListener('input', applyFilter);
             root.querySelectorAll('.sa-stat').forEach(b => b.addEventListener('click', () => {
                 filter = filter === b.dataset.filter ? null : b.dataset.filter;
@@ -596,7 +643,7 @@
             $('saMarkRest')?.addEventListener('click', () => {
                 rows.filter(r => !r.dataset.status).forEach(r => {
                     paint(r, 'present');
-                    queue(r, 0);
+                    stage(r);
                 });
                 refresh();
             });
@@ -609,11 +656,7 @@
                 const date = currentDate;
                 $('saConfirm').hidden = true;
                 setEnabled(false);
-                clearTimeout(timer);
-                pending.delete(date); // a queued edit must not bring the day back
                 try {
-                    await saving;
-                    pending.delete(date);
                     setSaveState('saving', 'Resetting...');
                     const data = await post(cfg.resetUrl, { course_id: cfg.courseId, date });
                     syncReports(data.reports);
@@ -626,13 +669,9 @@
             });
 
             window.addEventListener('beforeunload', e => {
-                if (!pending.size && !saving) return;
-                flush();
+                if (!draft.size) return;
                 e.preventDefault();
                 e.returnValue = '';
-            });
-            document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'hidden') flush();
             });
 
             load();
