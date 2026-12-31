@@ -1,0 +1,20 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+vendor
+public/build
+public/hot
+public/storage
+public/sample
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/temp
+bootstrap/cache/*.php
+Claude outputs
+*.gz
+*.sql
+*.sqlite
